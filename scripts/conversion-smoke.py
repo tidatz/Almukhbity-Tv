@@ -45,8 +45,8 @@ with sync_playwright() as p:
     for webm in (False,True):
         page.evaluate('(webm)=>{window.qaResult=null;window.qaWebm=webm}',webm)
         page.locator('#qa-convert').click()
-        page.wait_for_function('window.qaResult!==null',timeout=50000)
-        result=page.evaluate('window.qaResult')
+        page.wait_for_function('() => window.qaResult!==null',timeout=50000)
+        result=page.evaluate('() => window.qaResult')
         assert 'error' not in result,result
         assert result['size']<=2_000_000
         assert 2.0<=result['metadata']['duration']<=4.5,result['metadata']
