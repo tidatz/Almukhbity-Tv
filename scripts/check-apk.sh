@@ -10,6 +10,6 @@ bt=$(find "$ANDROID_SDK_ROOT/build-tools" -maxdepth 1 -mindepth 1 -type d | sort
 for abi in arm64-v8a armeabi-v7a x86_64; do
   unzip -Z1 "$apk" | grep -Fx "lib/$abi/libflutter.so"
 done
-grep -E "package: name='tv\.almukhbity\.(pilot\.v121|app)' versionCode='7'" /tmp/alm-apk-metadata.txt
+grep -E "package: name='tv\.almukhbity\.(pilot\.v122|app)' versionCode='8'" /tmp/alm-apk-metadata.txt
 unzip -tq "$apk"
 sha256sum "$apk"

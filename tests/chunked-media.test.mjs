@@ -14,7 +14,7 @@ test('Optional metadata and 6 MiB chunked publication preserve range playback an
  const register=async n=>(await (await call('/auth/register','POST',{name:n,username:n,email:n+'@example.invalid',password:'longpassword5678'})).json()).token;
  const owner=await register('owner'),other=await register('other');
  const initial=await (await call('/config')).json();
- assert.equal(initial.chunkUpload,true);assert.equal(initial.storageRemainingBytes,256*1024*1024);
+ assert.equal(initial.chunkUpload,true);assert.equal(initial.storageRemainingBytes,256*1024*1024);assert.equal(initial.maxUploadBytes,200_000_000);assert.equal(initial.maxUploadMb,200);
  const block=initial.chunkBytes,size=6*block+77;
  const denied=await call('/videos','POST',{size},owner);assert.equal(denied.status,400);
  const intentRes=await call('/videos','POST',{size,rights:true},owner);assert.equal(intentRes.status,201);
@@ -40,7 +40,12 @@ test('Optional metadata and 6 MiB chunked publication preserve range playback an
  assert.equal(range.status,206);assert.deepEqual(new Uint8Array(await range.arrayBuffer()),clip.slice(block-12,block+21));
  const full=await worker.fetch(new Request(origin+playback.url),env);assert.deepEqual(new Uint8Array(await full.arrayBuffer()),clip);
  assert.equal((await (await call('/config')).json()).storageRemainingBytes,initial.storageRemainingBytes-size);
- const excess=await call('/videos','POST',{size:initial.storageRemainingBytes-size+1,rights:true},owner);assert.equal(excess.status,507);
+ const excess=await call('/videos','POST',{size:200_000_001,rights:true},owner);assert.equal(excess.status,413);
+ // Reserve exactly 200 MB without sending hundreds of megabytes of artificial data.
+ const boundary=await call('/videos','POST',{size:200_000_000,rights:true},owner);assert.equal(boundary.status,201);
+ const boundaryId=(await boundary.json()).id;
+ const noRoom=await call('/videos','POST',{size:initial.storageRemainingBytes-size-200_000_000+1,rights:true},other);assert.equal(noRoom.status,507);
+ assert.equal((await call('/videos/'+boundaryId,'DELETE',undefined,owner)).status,200);
  assert.equal((await call('/videos/'+v.id,'DELETE',undefined,owner)).status,200);
  assert.equal(env.sql.prepare('SELECT COUNT(*) n FROM media_segments').get().n,0);
  assert.equal((await (await call('/config')).json()).storageRemainingBytes,initial.storageRemainingBytes);

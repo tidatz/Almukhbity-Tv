@@ -17,4 +17,4 @@ The goal is a video-first Islamic learning community with its own visual design,
 | Money | Deferred by owner | Payments, wallet, gifts, shop, subscriptions, fraud controls and separate compliance scope |
 | Releases | Verified Cloudflare deployment, Flutter source tests, APK signature/package verification and emulator install gate | Persistent Android release keystore, physical device tests, Apple's signed distribution |
 
-No R2 or paid Cloudflare Stream service is enabled; D1 media storage has a 256 MiB shared pilot allocation plus 32 MiB for profile photos. Do not market this as unlimited storage or production-scale parity. The pilot is useful but cannot replace independent device, load, security and moderation testing.
+No R2 or paid Cloudflare Stream service is enabled; D1 media storage has a 200 MB per-video limit plus a 256 MiB shared pilot allocation plus 32 MiB for profile photos. Do not market this as unlimited storage or production-scale parity. The pilot is useful but cannot replace independent device, load, security and moderation testing.

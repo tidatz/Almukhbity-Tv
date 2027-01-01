@@ -14,7 +14,7 @@ on:
         description: New pilot release tag
         required: true
         type: string
-        default: 'v0.1.5-pilot.7'
+        default: 'v0.1.6-pilot.8'
 permissions:
   actions: read
   contents: write
@@ -24,13 +24,13 @@ concurrency:
 jobs:
   pilot:
     # Automatic publishing is limited to this specific trusted main-branch pilot build.
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && startsWith(github.event.workflow_run.head_commit.message, 'Almukhbity v1.2.1:'))
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && startsWith(github.event.workflow_run.head_commit.message, 'Almukhbity v1.2.2:'))
     runs-on: ubuntu-latest
     env:
       LIVE_URL: https://almukhbity-tv.tidatzacademy.workers.dev
       GH_TOKEN: ${{ github.token }}
       ANDROID_RUN_ID: ${{ inputs.android_run_id || github.event.workflow_run.id }}
-      RELEASE_TAG: ${{ inputs.release_tag || 'v0.1.5-pilot.7' }}
+      RELEASE_TAG: ${{ inputs.release_tag || 'v0.1.6-pilot.8' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -57,5 +57,5 @@ jobs:
           TAG="$RELEASE_TAG"
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-pilot\.[0-9]+$ ]]
           if gh release view "$TAG" >/dev/null 2>&1; then echo 'Pilot prerelease already exists'; exit 0; fi
-          printf 'Native Android pilot (test signing unless owner release secrets were supplied; not Play Store distribution). The test package is isolated from the previous pilot. APK signature, package metadata, alignment, Android 15 install, and launch must pass before release.\n\nServer: %s\nEnter the server URL on first launch if requested.\n\nAndroid source build run: %s\n\nD1 chunked media: no separate 4 MiB per-clip limit, shared 256 MiB pilot media budget. Device-side supported-format conversion; no R2 subscription. This pilot is not certified for public-scale production; actual device testing and formal Android/iOS signing remain required.\n' "$LIVE_URL" "$ANDROID_RUN_ID" > release/notes.md
+          printf 'Native Android pilot (test signing unless owner release secrets were supplied; not Play Store distribution). The test package is isolated from the previous pilot. APK signature, package metadata, alignment, Android 15 install, and launch must pass before release.\n\nServer: %s\nEnter the server URL on first launch if requested.\n\nAndroid source build run: %s\n\nD1 chunked media: 200 MB per-video cap after conversion; shared 256 MiB pilot media budget. Device-side supported-format conversion; no R2 subscription. This pilot is not certified for public-scale production; actual device testing and formal Android/iOS signing remain required.\n' "$LIVE_URL" "$ANDROID_RUN_ID" > release/notes.md
           gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --title "ALMUKHBITY TV — Android $TAG" --notes-file release/notes.md release/Almukhbity-TV-pilot.apk release/Almukhbity-TV-pilot.aab release/SHA256SUMS.txt

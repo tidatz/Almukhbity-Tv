@@ -1,7 +1,7 @@
 name: almukhbity_tv
 description: Almukhbity TV Islamic video community.
 publish_to: none
-version: 1.2.1+7
+version: 1.2.2+8
 environment:
   sdk: '>=3.5.0 <4.0.0'
 dependencies:
@@ -15,6 +15,8 @@ dependencies:
   flutter_compress: 2.0.1
 dev_dependencies:
   flutter_test:
+    sdk: flutter
+  integration_test:
     sdk: flutter
   flutter_lints: ^5.0.0
 flutter:

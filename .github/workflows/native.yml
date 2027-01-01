@@ -66,7 +66,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Install and open exact release APK on Android 15
+      - name: Install exact APK and test real conversion on Android 15
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -75,7 +75,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
-          script: bash scripts/install-apk.sh native-build/build/app/outputs/flutter-apk/app-release.apk
+          script: bash scripts/install-apk.sh native-build/build/app/outputs/flutter-apk/app-release.apk && cd native-build && flutter test integration_test/video_conversion_test.dart -d emulator-5554 --reporter expanded
       - name: Archive Android launch diagnostics
         if: always()
         uses: actions/upload-artifact@v4

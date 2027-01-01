@@ -2,7 +2,7 @@
 import pathlib, shutil, sys, os, xml.etree.ElementTree as ET, plistlib
 root=pathlib.Path(sys.argv[1]).resolve()
 src=pathlib.Path(__file__).resolve().parents[1]/"mobile"
-for folder in ("lib","assets","test"):
+for folder in ("lib","assets","test","integration_test"):
     dest=root/folder
     if dest.exists(): shutil.rmtree(dest)
     shutil.copytree(src/folder,dest)
@@ -35,8 +35,8 @@ if manifest.exists():
 """
             text = text.replace('    buildTypes {', config + '    buildTypes {').replace('signingConfig = signingConfigs.getByName("debug")','signingConfig = signingConfigs.getByName("almRelease")')
         else:
-            text=text.replace('applicationId = "tv.almukhbity.app"','applicationId = "tv.almukhbity.pilot.v121"')
-            if 'applicationId = "tv.almukhbity.pilot.v121"' not in text:
+            text=text.replace('applicationId = "tv.almukhbity.app"','applicationId = "tv.almukhbity.pilot.v122"')
+            if 'applicationId = "tv.almukhbity.pilot.v122"' not in text:
                 raise RuntimeError('Could not set isolated pilot application ID')
         gradle.write_text(text)
     activity=root/"android/app/src/main/kotlin/tv/almukhbity/app/MainActivity.kt"

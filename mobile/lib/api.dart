@@ -1,13 +1,12 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter_compress/flutter_compress.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
-import 'package:video_player/video_player.dart';
+
+import 'video_prepare.dart';
 
 typedef Data = Map<String, dynamic>;
 List<Data> rows(dynamic items) => (items as List? ?? [])
@@ -218,106 +217,22 @@ class Api extends ChangeNotifier {
     ValueChanged<String>? onStage,
     bool forceConversion = false,
   }) async {
-    var file = original;
     final config = await request('/config');
     final chunked = config['chunkUpload'] == true;
-    final max = chunked
-        ? (config['storageRemainingBytes'] as num? ?? 0).toInt()
-        : ((config['provider'] == 'stream'
-                      ? 190
-                      : (config['maxUploadMb'] as num? ?? 25)) *
-                  1024 *
-                  1024)
-              .toInt();
-    var size = await file.length();
-    String? compressedPath;
+    PreparedVideo? prepared;
     Data? intent;
     http.Client? client;
-    if (size <= 0)
-      throw Exception(t('Chagua video kwanza.', 'Select a video first.'));
-    if (max <= 0)
-      throw Exception(t('Hifadhi ya video imejaa.', 'Video storage is full.'));
     try {
-      // Transcode on the device, with H.264 and audio preserved; do not upload the source to a third party.
-      final header = BytesBuilder();
-      await for (final bytes in file.openRead(0, size < 16 ? size : 16)) {
-        header.add(bytes);
-      }
-      final h = header.takeBytes();
-      final mp4 =
-          h.length > 12 && String.fromCharCodes(h.sublist(4, 8)) == 'ftyp';
-      final webm =
-          h.length > 4 &&
-          h[0] == 0x1a &&
-          h[1] == 0x45 &&
-          h[2] == 0xdf &&
-          h[3] == 0xa3;
-      bool avc = false;
-      if (mp4) {
-        final sample = 2 * 1048576;
-        final probe = BytesBuilder();
-        await for (final bytes in file.openRead(
-          0,
-          size < sample ? size : sample,
-        )) {
-          probe.add(bytes);
-        }
-        if (size > sample) {
-          await for (final bytes in file.openRead(size - sample, size)) {
-            probe.add(bytes);
-          }
-        }
-        final marker = latin1.decode(probe.takeBytes());
-        avc = marker.contains('avc1') || marker.contains('avc3');
-      }
-      if (forceConversion ||
-          (mp4 && !avc) ||
-          (!mp4 && !webm) ||
-          file.name.toLowerCase().endsWith('.mov') ||
-          size > max) {
-        onStage?.call(t('Inabadilisha video…', 'Converting video…'));
-        final target = (max * 0.8 / 1048576).floor().clamp(1, 200).toInt();
-        final result = await FlutterCompress.instance.compress(
-          file.path,
-          VideoCompressConfig(
-            targetSizeMB: target,
-            codec: VideoCodec.h264,
-            maxWidth: 1280,
-            maxHeight: 1280,
-            container: VideoContainer.mp4,
-            keepOriginalIfLarger: false,
-          ),
-          onProgress: (p) => progress(p.progress),
-        );
-        compressedPath = result.outputPath;
-        file = XFile(compressedPath);
-        size = await file.length();
-      }
-      if (size <= 0 || size > max)
-        throw Exception(
-          t(
-            'Nafasi ya hifadhi haitoshi hata baada ya kubana video.',
-            'Not enough storage even after compression.',
-          ),
-        );
-      // Reject audio-only or unreadable output before creating a server video record.
-      onStage?.call(t('Inahakiki video…', 'Checking video…'));
-      final checker = VideoPlayerController.file(File(file.path));
-      try {
-        await checker.initialize().timeout(const Duration(seconds: 20));
-        if (checker.value.size.width <= 0 ||
-            checker.value.size.height <= 0 ||
-            checker.value.duration.inMilliseconds <= 0) {
-          throw Exception(
-            t(
-              'Faili halina picha ya video inayoweza kuchezwa. Chagua video nyingine.',
-              'This file has no playable video image. Choose a different video.',
-            ),
-          );
-        }
-      } finally {
-        await checker.dispose();
-      }
+      prepared = await prepareUploadVideo(
+        original,
+        videoUploadBudget(config),
+        t,
+        progress,
+        onStage: onStage,
+        forceConversion: forceConversion,
+      );
+      final file = prepared.file;
+      final size = prepared.size;
       onStage?.call(t('Inapakia video…', 'Uploading video…'));
       progress(0);
       intent = await request(
@@ -463,11 +378,7 @@ class Api extends ChangeNotifier {
       rethrow;
     } finally {
       client?.close();
-      if (compressedPath != null && compressedPath != original.path) {
-        try {
-          await FlutterCompress.instance.releaseOutput(compressedPath);
-        } catch (_) {}
-      }
+      await prepared?.release();
     }
   }
 }

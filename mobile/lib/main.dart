@@ -2069,6 +2069,14 @@ class _UploadState extends State<UploadPage> {
                       style: const TextStyle(color: muted),
                     ),
                   const SizedBox(height: 12),
+                  Text(
+                    txt(
+                      'Kikomo: 200 MB baada ya conversion.',
+                      'Upload limit: 200 MB after conversion.',
+                    ),
+                    style: const TextStyle(color: muted, fontSize: 12),
+                  ),
+                  const SizedBox(height: 12),
                   if (file == null)
                     Container(
                       padding: const EdgeInsets.symmetric(

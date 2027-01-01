@@ -1,58 +1,170 @@
-// Local conversion uses only media the person selects; no third-party upload.
+// Device-local conversion. No media is sent to a third-party converter.
+export const MAX_VIDEO_BYTES=200_000_000;
 const message=(lang,sw,en)=>lang==='sw'?sw:en;
-async function browserCanPlay(file){
- const video=document.createElement('video'),url=URL.createObjectURL(file);
- try{
-  return await new Promise(resolve=>{
-   let done=false;const finish=value=>{if(done)return;done=true;clearTimeout(timer);resolve(value)};
-   const timer=setTimeout(()=>finish(false),10000);
-   video.muted=true;video.playsInline=true;video.preload='auto';
-   video.onloadeddata=()=>finish(video.videoWidth>0&&Number.isFinite(video.duration)&&video.duration>0);
-   video.onerror=()=>finish(false);video.src=url;video.load();
-  });
- }finally{video.removeAttribute('src');video.load();URL.revokeObjectURL(url)}
+const error=(lang,sw,en)=>Error(message(lang,sw,en));
+export function uploadBudget(config={}){
+ const limit=Math.min(MAX_VIDEO_BYTES,Number(config.maxUploadBytes)||(Number(config.maxUploadMb)||200)*1_000_000);
+ return Math.max(0,Math.min(limit,config.chunkUpload?Number(config.storageRemainingBytes)||0:config.provider==='stream'?190_000_000:limit));
 }
-export async function prepareVideo(file,{remaining=Infinity,lang='sw',onProgress=()=>{}}={}){
- if(!file||!file.size)throw Error(message(lang,'Chagua video kwanza.','Select a video first.'));
- if(remaining<=0)throw Error(message(lang,'Hifadhi ya video imejaa.','Video storage is full.'));
- const header=new Uint8Array(await file.slice(0,16).arrayBuffer());
- const mp4=header.length>12&&String.fromCharCode(...header.slice(4,8))==='ftyp';
- const webm=header.length>4&&header[0]===0x1a&&header[1]===0x45&&header[2]===0xdf&&header[3]===0xa3;
- const isMov=/\.mov$/i.test(file.name)||file.type==='video/quicktime';
- if((mp4||webm)&&!isMov&&file.size<=remaining&&await browserCanPlay(file)){
-  const type=mp4?'video/mp4':'video/webm';
-  return file.type===type?file:new File([file],file.name,{type,lastModified:file.lastModified});
- }
- const player=document.createElement('video'),url=URL.createObjectURL(file);
- let stream,recorder;
+// Call synchronously from the user's upload gesture; Safari requires this for audio capture.
+export function openConversionAudio(){
  try{
-  player.preload='auto';player.muted=true;player.playsInline=true;player.src=url;
+  const C=globalThis.AudioContext||globalThis.webkitAudioContext;
+  if(!C)return null;
+  const context=new C();context.resume().catch(()=>{});return context;
+ }catch{return null}
+}
+function waitForFrame(video,lang,timeout=20000){
+ return new Promise((resolve,reject)=>{
+  let finished=false;
+  const finish=err=>{if(finished)return;finished=true;clearTimeout(timer);video.removeEventListener('loadeddata',loaded);video.removeEventListener('error',failed);err?reject(err):resolve()};
+  const loaded=()=>finish(),failed=()=>finish(error(lang,'Kifaa hiki hakiwezi kusoma aina hii ya video. Tumia app ya Android au MP4/H.264.','This device cannot decode this video format. Try the Android app or MP4/H.264.'));
+  const timer=setTimeout(()=>finish(error(lang,'Video haijafunguka.','Video could not be opened.')),timeout);
+  video.addEventListener('loadeddata',loaded);video.addEventListener('error',failed);if(video.readyState>=2)loaded();else video.load();
+ });
+}
+function playerFor(file){
+ const player=document.createElement('video'),url=URL.createObjectURL(file);
+ player.preload='auto';player.muted=true;player.playsInline=true;player.src=url;
+ return {player,close:()=>{player.pause();player.removeAttribute('src');player.load();URL.revokeObjectURL(url)}};
+}
+export async function inspectVideo(file,lang='sw'){
+ const {player,close}=playerFor(file);
+ try{await waitForFrame(player,lang);return {width:player.videoWidth,height:player.videoHeight,duration:player.duration}}
+ finally{close()}
+}
+function validateFrame(v,lang){
+ if(v.width<=0||v.height<=0)throw error(lang,'Faili halina picha ya video inayoweza kuchezwa. Chagua video nyingine.','This file has no playable video image. Choose another video.');
+ if(!Number.isFinite(v.duration)||v.duration<=0)throw error(lang,'Muda wa video haujulikani.','Video duration is unavailable.');
+}
+async function format(file){
+ const first=await file.slice(0,Math.min(file.size,2*1048576)).arrayBuffer();
+ const head=new Uint8Array(first);
+ const mp4=head.length>12&&String.fromCharCode(...head.slice(4,8))==='ftyp';
+ const webm=head.length>4&&head[0]===0x1a&&head[1]===0x45&&head[2]===0xdf&&head[3]===0xa3;
+ if(!mp4)return webm?'video/webm':null;
+ // An MP4 container can carry HEVC or AV1, which may not play on other devices.
+ const decoder=new TextDecoder('iso-8859-1');
+ const markers=decoder.decode(first)+(file.size>head.length?decoder.decode(await file.slice(-2*1048576).arrayBuffer()):'');
+ if(/\.mov$/i.test(file.name)||file.type==='video/quicktime'||!/(avc1|avc3)/.test(markers)||/(hvc1|hev1|av01|vp09)/.test(markers))return null;
+ return 'video/mp4';
+}
+// MediaRecorder WebM commonly uses an unknown Segment length and omits Duration.
+// Add the duration to Info without rebuilding the video payload (no extra media copy).
+function readElement(bytes,offset){
+ if(offset>=bytes.length)return null;
+ let idLen=1,mask=128;while(idLen<=4&&!(bytes[offset]&mask)){idLen++;mask>>=1}
+ if(idLen>4||offset+idLen>=bytes.length)return null;
+ let id=0;for(let i=0;i<idLen;i++)id=id*256+bytes[offset+i];
+ const sz=offset+idLen;let n=1,m=128;while(n<=8&&!(bytes[sz]&m)){n++;m>>=1}
+ if(n>8||sz+n>bytes.length)return null;
+ let size=BigInt(bytes[sz]&(m-1));for(let i=1;i<n;i++)size=size*256n+BigInt(bytes[sz+i]);
+ const unknown=size===(1n<<BigInt(n*7))-1n;const start=sz+n;
+ if(!unknown&&size>BigInt(Number.MAX_SAFE_INTEGER))return null;
+ return {id,offset,sz,start,unknown,size:unknown?Infinity:Number(size),end:unknown?Infinity:start+Number(size)};
+}
+function sizeBytes(size){
+ let n=1;while(BigInt(size)>=(1n<<BigInt(n*7))-1n)n++;
+ let v=BigInt(size)|(1n<<BigInt(n*7));const b=new Uint8Array(n);
+ for(let i=n-1;i>=0;i--){b[i]=Number(v&255n);v>>=8n}return b;
+}
+async function repairWebmDuration(blob,seconds){
+ const head=new Uint8Array(await blob.slice(0,1024*1024).arrayBuffer());
+ const ebml=readElement(head,0);if(!ebml||ebml.id!==0x1a45dfa3)return blob;
+ const segment=readElement(head,ebml.end);
+ if(!segment||segment.id!==0x18538067||!segment.unknown)return blob;
+ let info=null;
+ for(let p=segment.start;p<head.length;){
+  const e=readElement(head,p);if(!e||!Number.isFinite(e.end)||e.end>head.length)break;
+  if(e.id===0x114d9b74)return blob; // SeekHead offsets must not be shifted.
+  if(e.id===0x1549a966){info=e;break}p=e.end;
+ }
+ if(!info)return blob;
+ let scale=1000000;
+ for(let p=info.start;p<info.end;){const e=readElement(head,p);if(!e||e.end>info.end||!Number.isFinite(e.end))return blob;
+  if(e.id===0x4489)return blob;
+  if(e.id===0x2ad7b1){scale=0;for(let i=e.start;i<e.end;i++)scale=scale*256+head[i]}p=e.end;
+ }
+ if(!scale)return blob;
+ const duration=new Uint8Array(11);duration.set([0x44,0x89,0x88]);new DataView(duration.buffer).setFloat64(3,seconds*1e9/scale);
+ return new Blob([blob.slice(0,info.sz),sizeBytes(info.size+duration.length),blob.slice(info.start,info.end),duration,blob.slice(info.end)],{type:'video/webm'});
+}
+export async function prepareVideo(file,{remaining=MAX_VIDEO_BYTES,lang='sw',onProgress=()=>{},audioContext=null,forceConversion=false}={}){
+ const budget=Math.min(MAX_VIDEO_BYTES,remaining);
+ if(!file||!file.size)throw error(lang,'Chagua video kwanza.','Select a video first.');
+ if(!(budget>0))throw error(lang,'Hifadhi ya video imejaa.','Video storage is full.');
+ let audio=audioContext;
+ const {player,close}=playerFor(file);
+ let stream,recorder,drawTimer,source,watchdog,output;
+ try{
+  await waitForFrame(player,lang);
+  const dimensions={width:player.videoWidth,height:player.videoHeight,duration:player.duration};
+  validateFrame(dimensions,lang);
+  const type=await format(file);
+  if(!forceConversion&&type&&file.size<=budget)
+   return file.type===type?file:new File([file],file.name,{type,lastModified:file.lastModified});
+  if(typeof MediaRecorder==='undefined')throw error(lang,'Browser hii haiwezi kubadili video. Tumia APK ya Android.','This browser cannot convert videos. Use the Android APK.');
+  // Choose H.264/AAC first for cross-device playback; WebM is the supported fallback.
+  const candidates=['video/mp4;codecs=avc1.42001e,mp4a.40.2','video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/webm;codecs=vp8,opus','video/webm','video/mp4'];
+  const mime=candidates.find(x=>MediaRecorder.isTypeSupported(x));
+  if(!mime)throw error(lang,'Hakuna encoder ya video inayopatikana.','No compatible video encoder is available.');
+  const duration=dimensions.duration;
+  const target=Math.min(2_200_000,Math.floor(budget*8/duration*.82));
+  if(target<144000)throw error(lang,'Nafasi iliyobaki haitoshi kwa video hii.','Not enough remaining storage for this video.');
+  // Canvas downscales to 720p/1280px, with an audio graph that captures audio without playing it through speakers.
+  const canvas=document.createElement('canvas');
+  const ratio=Math.min(1,1280/Math.max(dimensions.width,dimensions.height),720/Math.min(dimensions.width,dimensions.height));
+  canvas.width=Math.max(2,Math.floor(dimensions.width*ratio/2)*2);canvas.height=Math.max(2,Math.floor(dimensions.height*ratio/2)*2);
+  const ctx=canvas.getContext('2d',{alpha:false});
   const capture=player.captureStream?.bind(player)||player.mozCaptureStream?.bind(player);
-  if(!capture||typeof MediaRecorder==='undefined')throw Error(message(lang,'Kifaa hiki hakina huduma ya kubadili video. Tumia MP4/WebM au app ya Android.','This browser cannot convert video. Use MP4/WebM or the Android app.'));
-  await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error(message(lang,'Video haijafunguka.','Video could not be opened.'))),20000);player.onloadeddata=()=>{clearTimeout(timer);resolve()};player.onerror=()=>{clearTimeout(timer);reject(Error(message(lang,'Kifaa hiki hakiwezi kusoma aina hii ya video.','This device cannot decode this video format.')))};player.load()});
-  if(player.videoWidth<=0||player.videoHeight<=0)throw Error(message(lang,'Faili halina picha ya video inayoweza kuchezwa. Chagua MP4/H.264 au video nyingine.','This file has no playable video image. Choose MP4/H.264 or a different video.'));
-  if(!Number.isFinite(player.duration)||player.duration<=0)throw Error(message(lang,'Muda wa video haujulikani.','Video duration is unavailable.'));
-  const candidates=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/webm;codecs=vp8,opus','video/webm','video/mp4'];
-  const mime=candidates.find(x=>MediaRecorder.isTypeSupported(x));if(!mime)throw Error(message(lang,'Hakuna encoder ya video inayopatikana.','No compatible video encoder is available.'));
-  const target=Math.min(1800000,Math.floor(remaining*8/player.duration*.80));
-  if(target<144000)throw Error(message(lang,'Hifadhi iliyobaki haitoshi kwa video hii.','Not enough remaining storage for this video.'));
-  stream=capture();if(!stream.getVideoTracks().length)throw Error(message(lang,'Video haiwezi kubadilishwa kwenye browser hii.','Video cannot be converted in this browser.'));
+  if(canvas.captureStream&&ctx){
+   audio??=openConversionAudio();
+   if(audio){
+    try{
+     await Promise.race([audio.resume(),new Promise((_,reject)=>setTimeout(()=>reject(Error('Audio permission unavailable')),2500))]);
+     if(audio.state!=='running')throw Error('Audio capture unavailable');
+     const destination=audio.createMediaStreamDestination();source=audio.createMediaElementSource(player);source.connect(destination);player.muted=false;
+     ctx.drawImage(player,0,0,canvas.width,canvas.height);
+     stream=canvas.captureStream(30);for(const t of destination.stream.getAudioTracks())stream.addTrack(t);
+     drawTimer=setInterval(()=>{if(!player.paused&&!player.ended)ctx.drawImage(player,0,0,canvas.width,canvas.height)},1000/30);
+    }catch(e){
+     if(source)throw e; // do not silently drop sound after attaching an audio source
+    }
+   }
+  }
+  if(!stream&&capture)stream=capture();
+  if(!stream||!stream.getVideoTracks().length)throw error(lang,'Browser hii haiwezi kubadili video yenye picha na sauti. Tumia APK ya Android.','This browser cannot capture video and audio. Use the Android APK.');
   recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:Math.max(96000,target-64000),audioBitsPerSecond:64000});
-  const chunks=[];let bytes=0,over=false;
-  const output=new Promise((resolve,reject)=>{
-   recorder.ondataavailable=e=>{if(e.data.size){bytes+=e.data.size;if(bytes>remaining){over=true;player.pause();if(recorder.state==='recording')recorder.stop();return}chunks.push(e.data)}};
-   recorder.onerror=()=>reject(Error(message(lang,'Kubadili video kumeshindikana.','Video conversion failed.')));
-   recorder.onstop=()=>over?reject(Error(message(lang,'Video iliyobanwa bado ni kubwa kuliko nafasi iliyobaki.','The compressed video still exceeds remaining storage.'))):resolve(new Blob(chunks,{type:recorder.mimeType||mime}));
-   player.onended=()=>{if(recorder.state==='recording')recorder.stop()};
-   player.onerror=()=>{if(recorder.state==='recording')recorder.stop();reject(Error(message(lang,'Video haikuweza kusomwa hadi mwisho.','Video could not be decoded completely.')))};
-   player.ontimeupdate=()=>onProgress(Math.min(.99,player.currentTime/player.duration));
+  const chunks=[];let bytes=0,over=false,completed=false,lastTime=0,lastAdvance=Date.now();
+  output=new Promise((resolve,reject)=>{
+   const stop=()=>{if(recorder.state==='recording')recorder.stop()};
+   recorder.ondataavailable=e=>{if(e.data.size){bytes+=e.data.size;if(bytes>budget){over=true;player.pause();stop();return}chunks.push(e.data)}};
+   recorder.onerror=()=>reject(error(lang,'Kubadili video kumeshindikana.','Video conversion failed.'));
+   recorder.onstop=()=>{
+    if(over)return reject(error(lang,'Video iliyobanwa bado ni kubwa kuliko kikomo.','The compressed video still exceeds the upload limit.'));
+    if(!completed)return reject(error(lang,'Conversion imesimama kabla ya mwisho.','Conversion stopped before the end of the video.'));
+    resolve(new Blob(chunks,{type:recorder.mimeType||mime}));
+   };
+   player.onended=()=>{completed=true;stop()};
+   player.onerror=()=>{reject(error(lang,'Video haikuweza kusomwa hadi mwisho.','Video could not be decoded completely.'));stop()};
+   player.ontimeupdate=()=>{if(player.currentTime>lastTime){lastTime=player.currentTime;lastAdvance=Date.now()}onProgress(Math.min(.99,player.currentTime/duration))};
+   watchdog=setInterval(()=>{if(Date.now()-lastAdvance>30000&&!completed){reject(error(lang,'Conversion imesimama. Jaribu tena.','Conversion stalled. Please retry.'));stop()}},5000);
   });
-  // Start recording before playback so no opening frames or sound are lost.
+  // Register a rejection handler before playback (avoids an unhandled rejection on unsupported media).
+  output.catch(()=>{});
   recorder.start(1000);
-  try{await player.play()}catch(err){if(recorder.state==='recording')recorder.stop();await output.catch(()=>{});throw err}
-  const blob=await output;if(!blob.size)throw Error(message(lang,'Video iliyobadilishwa haina data.','Converted video is empty.'));
-  const ext=mime.startsWith('video/mp4')?'mp4':'webm';return new File([blob],file.name.replace(/\.[^.]+$/,'')+'.'+ext,{type:'video/'+ext});
+  try{await player.play()}catch(err){if(recorder.state==='recording')recorder.stop();throw err}
+  let blob=await output;if(!blob.size)throw error(lang,'Video iliyobadilishwa haina data.','Converted video is empty.');
+  const ext=(recorder.mimeType||mime).startsWith('video/mp4')?'mp4':'webm';
+  if(ext==='webm')blob=await repairWebmDuration(blob,duration);
+  const result=new File([blob],file.name.replace(/\.[^.]+$/,'')+'.'+ext,{type:'video/'+ext});
+  if(result.size>budget)throw error(lang,'Video iliyobanwa bado ni kubwa kuliko kikomo.','The compressed video still exceeds the upload limit.');
+  const verified=await inspectVideo(result,lang);validateFrame(verified,lang);
+  if(await format(result)!==result.type)throw error(lang,'Format iliyotoka haiwezi kusambazwa kwa uhakika. Tumia APK ya Android.','Output format is not supported for reliable distribution. Use the Android APK.');
+  if(Math.abs(verified.duration-duration)>Math.max(1.5,duration*.08))throw error(lang,'Video iliyobadilishwa haijakamilika.','The converted video is incomplete.');
+  onProgress(1);return result;
  }finally{
-  player.pause();if(recorder?.state==='recording')recorder.stop();stream?.getTracks().forEach(t=>t.stop());player.removeAttribute('src');player.load();URL.revokeObjectURL(url);
+  clearInterval(watchdog);clearInterval(drawTimer);if(recorder?.state==='recording')recorder.stop();
+  stream?.getTracks().forEach(t=>t.stop());source?.disconnect();close();if(audio&&audio.state!=='closed')await audio.close().catch(()=>{});
  }
 }

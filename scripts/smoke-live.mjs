@@ -12,12 +12,17 @@ async function call(path,method='GET',data,authenticated=true){
 }
 try{
  assert.equal((await call('/health')).database,true);
- let config;for(let attempt=0;attempt<12;attempt++){try{config=await call('/config');if(config.chunkUpload===true&&config.avatarUpload===true)break}catch(e){if(attempt===11)throw e}if(attempt<11)await new Promise(r=>setTimeout(r,5000))}
+ let config;for(let attempt=0;attempt<12;attempt++){try{config=await call('/config');if(config.chunkUpload===true&&config.avatarUpload===true&&config.maxUploadBytes===200_000_000)break}catch(e){if(attempt===11)throw e}if(attempt<11)await new Promise(r=>setTimeout(r,5000))}
  assert.equal(config?.provider,'d1');assert.equal(config?.avatarUpload,true,'Profile photo revision did not propagate');assert.equal(config?.chunkUpload,true,'New Worker revision did not propagate in time');
+ assert.equal(config.maxUploadBytes,200_000_000,'200 MB upload cap must be live');
  assert.ok(config.storageRemainingBytes>=6*1024*1024,'Need 6 MiB free to verify live chunked media');
  const registration=await call('/auth/register','POST',{username,email:username+'@example.invalid',name:'Temporary system test',password},false);
  token=registration.token;assert.ok(token);
  token=(await call('/auth/login','POST',{email:username+'@example.invalid',password},false)).token;
+ const oversize=await fetch(origin+'/api/videos',{method:'POST',headers:{'X-Almukhbity-Client':'native','Authorization':'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({size:200_000_001,rights:true})});
+ assert.equal(oversize.status,413,'Oversized upload should be rejected by the live server');
+ console.log('Live per-video cap confirmed: 200 MB');
+
  const photo=readFileSync(new URL('../public/icon-192.png',import.meta.url));
  const photoResponse=await fetch(origin+'/api/me/avatar',{method:'PUT',headers:{'X-Almukhbity-Client':'native',Authorization:'Bearer '+token,'Content-Type':'image/png'},body:photo,redirect:'error'});
  assert.equal(photoResponse.status,200);const savedPhoto=(await photoResponse.json()).user.avatar;assert.match(savedPhoto,/^\/api\/avatars\//);

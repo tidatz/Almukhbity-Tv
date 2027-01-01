@@ -74,7 +74,7 @@ function mediaMime(bytes){
 }
 // D1 preview mode: hard caps protect the free tier. Each row stays below D1's BLOB limit.
 const D1_CHUNK=128*1024,D1_VIDEO_MAX=4*1024*1024,D1_MEDIA_CAP=64*1024*1024;
-const SEGMENT_SIZE=1024*1024, MEDIA_BUDGET=256*1024*1024;
+const SEGMENT_SIZE=1024*1024, MEDIA_BUDGET=256*1024*1024, MAX_VIDEO_BYTES=200_000_000;
 const mediaUsage=async e=>Number((await get(e,'SELECT (SELECT COALESCE(SUM(size),0) FROM media_objects)+(SELECT COALESCE(SUM(size),0) FROM media_uploads) used')).used)||0;
 const isD1Key=key=>key.startsWith('d1/')||key.startsWith('d1v2/');
 function objectStore(e,key){
@@ -150,7 +150,7 @@ async function route(r,e){
  if(method!=='GET'&&method!=='HEAD'){const chunk=parts[1]==='videos'&&parts[3]==='chunk'&&method==='PUT';await rate(e,(chunk?'segment:':'write:')+(uid||ip(r)),chunk?300:120);}
  if(path==='/api/health'){const status=await get(e,'SELECT COUNT(*) n FROM categories WHERE active=1');return json({ok:true,database:status.n>=0,service:'Almukhbity TV'})}
  if(path==='/api/me'&&method==='GET')return json({user:publicUser(u)});
- if(path==='/api/config'&&method==='GET'){const d1=e.VIDEO_PROVIDER==='d1';return json({provider:e.VIDEO_PROVIDER==='stream'?'stream':d1?'d1':'r2',maxUploadMb:d1?4:Number(e.MAX_UPLOAD_MB)||25,avatarUpload:true,uploadConcurrency:3,chunkUpload:d1,chunkBytes:SEGMENT_SIZE,storageRemainingBytes:d1?Math.max(0,MEDIA_BUDGET-await mediaUsage(e)):null,streamConfigured:streamConfigured(e),announcement:(await get(e,"SELECT value FROM settings WHERE key='announcement'"))?.value||''})}
+ if(path==='/api/config'&&method==='GET'){const d1=e.VIDEO_PROVIDER==='d1';return json({provider:e.VIDEO_PROVIDER==='stream'?'stream':d1?'d1':'r2',maxUploadMb:d1?200:Math.min(80,Number(e.MAX_UPLOAD_MB)||25),maxUploadBytes:d1?MAX_VIDEO_BYTES:Math.min(MAX_VIDEO_BYTES,Math.min(80,Number(e.MAX_UPLOAD_MB)||25)*1024*1024),legacyMaxUploadBytes:d1?D1_VIDEO_MAX:null,avatarUpload:true,uploadConcurrency:3,chunkUpload:d1,chunkBytes:SEGMENT_SIZE,storageRemainingBytes:d1?Math.max(0,MEDIA_BUDGET-await mediaUsage(e)):null,streamConfigured:streamConfigured(e),announcement:(await get(e,"SELECT value FROM settings WHERE key='announcement'"))?.value||''})}
  if(path==='/api/auth/register'&&method==='POST'){
  await rate(e,'signup:'+ip(r),8,3600);const b=await body(r),email=required(b.email,254).toLowerCase(),username=required(b.username,30).toLowerCase(),name=required(b.name,80),p=b.password;
  if(!/^\S+@\S+\.\S+$/.test(email)||!/^[a-z0-9_]{3,30}$/.test(username)||typeof p!=='string'||p.length<10||p.length>128)fail(400,'Use a valid email, username (3–30 letters/numbers/underscore) and password (10–128 characters)');
@@ -208,7 +208,7 @@ async function route(r,e){
  if(!category)category=(await get(e,"SELECT id FROM categories WHERE active=1 ORDER BY CASE WHEN id='education' THEN 0 ELSE 1 END,position,id LIMIT 1"))?.id;
  if(!category||!await get(e,'SELECT 1 FROM categories WHERE id=? AND active=1',category))fail(400,'Choose an active category');if(b.rights!==true)fail(400,'Confirm you have permission to share this video');
  const chunked=e.VIDEO_PROVIDER==='d1'&&b.size!==undefined;
- if(chunked&&(!Number.isSafeInteger(b.size)||b.size<1))fail(400,'Invalid file size');if(chunked&&b.size>MEDIA_BUDGET)fail(507,'Video exceeds available free storage; compress the video or use a larger media storage plan');
+ if(chunked&&(!Number.isSafeInteger(b.size)||b.size<1))fail(400,'Invalid file size');if(chunked&&b.size>MAX_VIDEO_BYTES)fail(413,'Video exceeds the 200 MB per-video limit; compress it before uploading');
  const vid=id(),provider=e.VIDEO_PROVIDER==='stream'?'stream':'r2';let uploadUrl=null,providerId=null;
  if(provider==='stream'){const result=await streamCall(e,'/direct_upload',{method:'POST',body:JSON.stringify({maxDurationSeconds:600,requireSignedURLs:true,meta:{name:title},creator:uid})});uploadUrl=result.uploadURL;providerId=result.uid}
  await run(e,'INSERT INTO videos(id,creator_id,category_id,title,description,language,tags,provider,provider_id,allow_comments) VALUES(?,?,?,?,?,?,?,?,?,?)',vid,uid,category,title,safe(b.description,3000),language,safe(b.tags,250),provider,providerId,b.comments===false?0:1);
