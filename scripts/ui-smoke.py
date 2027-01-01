@@ -1,7 +1,7 @@
 from playwright.sync_api import sync_playwright, expect
 from pathlib import Path
 with sync_playwright() as p:
- browser=p.chromium.launch(channel='chrome',headless=True,args=['--no-sandbox'])
+ browser=p.chromium.launch(headless=True,args=['--no-sandbox'])
  page=browser.new_page(viewport={'width':390,'height':844},device_scale_factor=1,is_mobile=True,has_touch=True)
  errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  page.goto('http://localhost:8789/');page.locator('.feed-item').first.wait_for();page.locator('.feed-item').first.locator('video').wait_for()
@@ -17,7 +17,7 @@ with sync_playwright() as p:
  page.locator('.mobile-nav [data-page=upload]').click();expect(page.locator('dialog')).to_be_visible()
  page.locator('dialog input[name=email]').fill('viewer@qa.invalid');page.locator('dialog input[name=password]').fill('qatestpassword123');page.locator('dialog button[type=submit]').click()
  page.locator('.create-form').wait_for();expect(page.locator('.optional-details')).to_be_hidden();expect(page.locator('.publish-now')).to_be_disabled()
- page.locator('#video-file').set_input_files(str(Path('.tmp/UI-silent.mp4').resolve()));expect(page.locator('.upload-preview')).to_be_visible();expect(page.locator('.publish-now')).to_be_enabled();assert page.locator('input[name=title]').input_value()==''
+ page.locator('#video-file').set_input_files(str(Path('.tmp/UI-silent.webm').resolve()));expect(page.locator('.upload-preview')).to_be_visible();expect(page.locator('.publish-now')).to_be_enabled();assert page.locator('input[name=title]').input_value()==''
  page.screenshot(path='.tmp/v110-create.png');page.locator('.publish-now').click();page.locator('.feed-item').first.wait_for();print('optional fields stayed empty; publication returned feed')
  like=page.locator('.feed-item').first.locator('[data-act=like]');like.click();expect(like).to_have_class('active')
  page.locator('.feed-item').first.locator('[data-act=save]').click();expect(page.locator('.feed-item').first.locator('[data-act=save]')).to_have_class('active')
