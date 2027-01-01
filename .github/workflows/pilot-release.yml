@@ -1,0 +1,91 @@
+name: Verify live pilot and publish Android test release
+on:
+  workflow_dispatch:
+    inputs:
+      android_run_id:
+        description: Successful Android build run ID
+        required: true
+        type: string
+        default: '53138381473'
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: android-pilot-release
+  cancel-in-progress: false
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    env:
+      LIVE_URL: https://almukhbity-tv.tidatzacademy.workers.dev
+      GH_TOKEN: ${{ github.token }}
+      ANDROID_RUN_ID: ${{ inputs.android_run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify live D1 media, login and cleanup with an original test clip
+        run: |
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=480x640:rate=24 -t 1.5 -c:v libx264 -crf 14 -pix_fmt yuv420p -movflags +faststart -an -y /tmp/almukhbity-smoke.mp4
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          import crypto from 'node:crypto';
+          const origin=process.env.LIVE_URL;
+          let token='',videoId='';
+          const username='smoke_'+crypto.randomUUID().replaceAll('-','').slice(0,16);
+          const password=crypto.randomUUID();
+          async function call(path,method='GET',data,authenticated=true){
+            const headers={'X-Almukhbity-Client':'native',...(token&&authenticated?{Authorization:'Bearer '+token}:{}),...(data!==undefined?{'Content-Type':'application/json'}:{})};
+            const response=await fetch(origin+'/api'+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data),redirect:'error'});
+            if(!response.ok)throw new Error(method+' '+path+' failed: '+response.status+' '+(await response.text()).slice(0,300));
+            return response.json();
+          }
+          try{
+            assert.equal((await call('/health')).database,true);
+            assert.equal((await call('/config')).provider,'d1');
+            assert.equal((await call('/categories')).items.length,12);
+            const user=await call('/auth/register','POST',{username,email:username+'@example.invalid',name:'Temporary system test',password},false);
+            token=user.token;assert.ok(token);
+            const login=await call('/auth/login','POST',{email:username+'@example.invalid',password},false);token=login.token;
+            const video=await call('/videos','POST',{title:'Temporary system test (automatic cleanup)',category:'education',rights:true});videoId=video.id;
+            const bytes=fs.readFileSync('/tmp/almukhbity-smoke.mp4');
+            assert.ok(bytes.length>0&&bytes.length<=4194304);
+            const upload=await fetch(origin+video.uploadUrl,{method:'PUT',headers:{'X-Almukhbity-Client':'native',Authorization:'Bearer '+token,'Content-Type':'application/octet-stream'},body:bytes,redirect:'error'});
+            assert.equal(upload.status,200,await upload.text());
+            const playback=await call('/videos/'+video.id+'/play');
+            assert.equal(playback.provider,'d1');
+            const response=await fetch(origin+playback.url,{headers:{Range:'bytes=0-199'}});
+            assert.equal(response.status,206);
+            assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes.subarray(0,200));
+            const full=await fetch(origin+playback.url);assert.equal(full.status,200);
+            assert.deepEqual(Buffer.from(await full.arrayBuffer()),bytes);
+            console.log('Live health, 12 categories, signup, login and uploaded MP4/range verification passed.');
+          }finally{
+            if(token){
+              if(videoId)await call('/videos/'+videoId,'DELETE').catch(e=>console.warn('Video cleanup: '+e.message));
+              await call('/me','DELETE',{password});
+              console.log('Temporary test account and media cleaned up.');
+            }
+          }
+          JS
+      - name: Download verified native artifacts
+        run: |
+          test "${ANDROID_RUN_ID}" != ''
+          test "$(gh run view "$ANDROID_RUN_ID" --json conclusion --jq .conclusion)" = success
+          test "$(gh run view "$ANDROID_RUN_ID" --json workflowName --jq .workflowName)" = 'Android APK and native build validation'
+          mkdir -p release/apk release/aab
+          gh run download "$ANDROID_RUN_ID" --name almukhbity-tv-android-apk-test --dir release/apk
+          gh run download "$ANDROID_RUN_ID" --name almukhbity-tv-android-aab-test --dir release/aab
+          mv release/apk/app-release.apk release/Almukhbity-TV-pilot.apk
+          mv release/aab/app-release.aab release/Almukhbity-TV-pilot.aab
+          test -s release/Almukhbity-TV-pilot.apk
+          test -s release/Almukhbity-TV-pilot.aab
+          cd release && sha256sum Almukhbity-TV-pilot.apk Almukhbity-TV-pilot.aab > SHA256SUMS.txt
+      - name: Publish test-signed pilot prerelease
+        run: |
+          TAG=v0.1.0-pilot.1
+          if gh release view "$TAG" >/dev/null 2>&1; then echo 'Pilot prerelease already exists'; exit 0; fi
+          printf 'Native Android pilot (test signing; not Play Store distribution).\n\nServer: %s\nEnter the server URL on first launch if requested.\n\nAndroid source build run: %s\n\nD1-only media: max 4 MiB per clip, 64 MiB aggregate. No R2 subscription. This pilot is not certified for public-scale production; actual device testing and formal Android/iOS signing remain required.\n' "$LIVE_URL" "$ANDROID_RUN_ID" > release/notes.md
+          gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --title 'ALMUKHBITY TV — Android Pilot 1' --notes-file release/notes.md release/Almukhbity-TV-pilot.apk release/Almukhbity-TV-pilot.aab release/SHA256SUMS.txt
