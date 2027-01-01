@@ -40,7 +40,7 @@ jobs:
       - name: Build installable APK
         working-directory: native-build
         env:
-          API_BASE_URL: ${{ inputs.api_base_url || vars.ALMUKHBITY_API_BASE_URL }}
+          API_BASE_URL: ${{ inputs.api_base_url || vars.ALMUKHBITY_API_BASE_URL || 'https://almukhbity-tv.tidatzacademy.workers.dev' }}
         run: flutter build apk --release --dart-define="API_BASE_URL=$API_BASE_URL"
       - name: Archive APK
         uses: actions/upload-artifact@v4
@@ -51,7 +51,7 @@ jobs:
       - name: Build AAB (test signing only)
         working-directory: native-build
         env:
-          API_BASE_URL: ${{ inputs.api_base_url || vars.ALMUKHBITY_API_BASE_URL }}
+          API_BASE_URL: ${{ inputs.api_base_url || vars.ALMUKHBITY_API_BASE_URL || 'https://almukhbity-tv.tidatzacademy.workers.dev' }}
         run: flutter build appbundle --release --dart-define="API_BASE_URL=$API_BASE_URL"
       - name: Archive test AAB
         uses: actions/upload-artifact@v4
@@ -77,7 +77,7 @@ jobs:
       - name: Check source and compile iOS without signing
         working-directory: native-build
         env:
-          API_BASE_URL: ${{ inputs.api_base_url || vars.ALMUKHBITY_API_BASE_URL }}
+          API_BASE_URL: ${{ inputs.api_base_url || vars.ALMUKHBITY_API_BASE_URL || 'https://almukhbity-tv.tidatzacademy.workers.dev' }}
         run: |
           flutter pub get
           flutter analyze --no-fatal-infos --no-fatal-warnings

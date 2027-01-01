@@ -9,7 +9,7 @@ List<Data> rows(dynamic items) => (items as List? ?? []).map((e) => Map<String,d
 
 class Api extends ChangeNotifier {
   final _store = const FlutterSecureStorage();
-  String base = const String.fromEnvironment('API_BASE_URL');
+  String base = const String.fromEnvironment('API_BASE_URL', defaultValue: 'https://almukhbity-tv.tidatzacademy.workers.dev');
   String token = '';
   Data? user;
   String language = 'sw';
