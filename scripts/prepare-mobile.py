@@ -39,6 +39,11 @@ if manifest.exists():
             if 'applicationId = "tv.almukhbity.pilot.v120"' not in text:
                 raise RuntimeError('Could not set isolated pilot application ID')
         gradle.write_text(text)
+    activity=root/"android/app/src/main/kotlin/tv/almukhbity/app/MainActivity.kt"
+    if activity.exists():
+        shutil.copy2(src/"platform/android/MainActivity.kt",activity)
+    else:
+        raise RuntimeError("Expected Android MainActivity not generated")
     for icon in (root/"android/app/src/main/res").glob("mipmap-*/ic_launcher.png"):
         from subprocess import run
         dims={"mipmap-mdpi":48,"mipmap-hdpi":72,"mipmap-xhdpi":96,"mipmap-xxhdpi":144,"mipmap-xxxhdpi":192}

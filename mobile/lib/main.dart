@@ -1,8 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:video_thumbnail/video_thumbnail.dart';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
@@ -1763,13 +1761,14 @@ Future<Uint8List?> clipCover(Data video) {
   return _coverCache.putIfAbsent(key, () {
     final task = _coverQueue.then((_) async {
       try {
-        return await VideoThumbnail.thumbnailData(
-          video: api.uri('/api/media/${Uri.encodeComponent(id)}').toString(),
-          imageFormat: ImageFormat.JPEG,
-          maxWidth: 260,
-          timeMs: 150,
-          quality: 70,
-        ).timeout(const Duration(seconds: 12));
+        if (!Platform.isAndroid) return null;
+        return await const MethodChannel('tv.almukhbity/covers')
+            .invokeMethod<Uint8List>('frame', {
+              'url': api
+                  .uri('/api/media/' + Uri.encodeComponent(id))
+                  .toString(),
+            })
+            .timeout(const Duration(seconds: 12));
       } catch (_) {
         return null;
       }
@@ -2005,6 +2004,7 @@ class _UploadState extends State<UploadPage> {
         onStage: (s) {
           if (mounted) setState(() => stage = s);
         },
+        forceConversion: previewError.isNotEmpty,
       );
       if (mounted) {
         toast(context, txt('Video imechapishwa', 'Video published'));

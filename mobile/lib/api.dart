@@ -214,6 +214,7 @@ class Api extends ChangeNotifier {
     Data metadata,
     ValueChanged<double> progress, {
     ValueChanged<String>? onStage,
+    bool forceConversion = false,
   }) async {
     var file = original;
     final config = await request('/config');
@@ -249,7 +250,8 @@ class Api extends ChangeNotifier {
           h[1] == 0x45 &&
           h[2] == 0xdf &&
           h[3] == 0xa3;
-      if ((!mp4 && !webm) ||
+      if (forceConversion ||
+          (!mp4 && !webm) ||
           file.name.toLowerCase().endsWith('.mov') ||
           size > max) {
         onStage?.call(t('Inabadilisha video…', 'Converting video…'));
