@@ -3,10 +3,36 @@
   "name": "almukhbity-tv",
   "main": "src/worker.mjs",
   "compatibility_date": "2026-01-01",
-  "assets": {"directory":"./public","binding":"ASSETS","not_found_handling":"single-page-application","run_worker_first":true},
-  "d1_databases": [{"binding":"DB","database_name":"almukhbity-tv","database_id":"00000000-0000-0000-0000-000000000000","migrations_dir":"migrations"}],
-  "r2_buckets": [{"binding":"MEDIA","bucket_name":"almukhbity-media"}],
-  "vars": {"VIDEO_PROVIDER":"r2","MAX_UPLOAD_MB":"25"},
-  "triggers": {"crons":["*/5 * * * *"]},
-  "observability":{"enabled":true}
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "almukhbity-tv-db",
+      "database_id": "d91611eb-b654-480c-90b1-bc2b7138df30",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      "bucket_name": "almukhbity-media"
+    }
+  ],
+  "vars": {
+    "VIDEO_PROVIDER": "r2",
+    "MAX_UPLOAD_MB": "25"
+  },
+  "triggers": {
+    "crons": [
+      "*/5 * * * *"
+    ]
+  },
+  "observability": {
+    "enabled": true
+  }
 }
