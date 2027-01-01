@@ -1,0 +1,214 @@
+const DAY=86400, encoder=new TextEncoder(), now=()=>Math.floor(Date.now()/1000), id=()=>crypto.randomUUID(), STAFF=['moderator','content_manager','support','analyst','admin','super_admin'];
+const fail=(status,message)=>{throw Object.assign(new Error(message),{status})};
+const safe=(s,max=200)=>typeof s==='string'?s.trim().slice(0,max):'';
+const required=(s,max=200)=>{const v=safe(s,max);if(!v)fail(400,'Required field missing');return v};
+const validLanguage=s=>s==='en'?'en':'sw';
+const hex=b=>Array.from(new Uint8Array(b),n=>n.toString(16).padStart(2,'0')).join('');
+const hash=async s=>hex(await crypto.subtle.digest('SHA-256',encoder.encode(s)));
+const random=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
+const db=(e,sql,...args)=>e.DB.prepare(sql).bind(...args);
+const get=(e,sql,...args)=>db(e,sql,...args).first();
+const all=async(e,sql,...args)=>(await db(e,sql,...args).all()).results;
+const run=(e,sql,...args)=>db(e,sql,...args).run();
+const batch=(e,stmts)=>e.DB.batch(stmts);
+const json=(data,status=200,headers={})=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
+const publicUser=u=>u?{id:u.id,name:u.name,username:u.username,bio:u.bio,avatar:u.avatar,language:u.language,verified:u.verified,role:u.role,status:u.status}:null;
+const isStaff=(u,...roles)=>u&&roles.includes(u.role);
+const need=u=>{if(!u)fail(401,'Sign in to continue');return u};
+const permit=(u,...roles)=>{need(u);if(!isStaff(u,...roles))fail(403,'Permission denied');return u};
+const moderators=['moderator','admin','super_admin'], admins=['admin','super_admin'], managers=['content_manager',...admins];
+const cookie=(r,token,max)=>'alm_session='+token+'; Path=/; HttpOnly; SameSite=Lax; Max-Age='+max+(new URL(r.url).protocol==='https:'?'; Secure':'');
+async function body(r){
+ if(!r.headers.get('content-type')?.includes('application/json'))fail(415,'Expected JSON');
+ const bytes=await bounded(r.body,64*1024);try{const b=JSON.parse(new TextDecoder().decode(bytes));if(!b||Array.isArray(b)||typeof b!=='object')fail(400,'Invalid JSON');return b}catch{fail(400,'Invalid JSON')}
+}
+async function bounded(stream,max){
+ if(!stream)fail(400,'Empty request');const reader=stream.getReader(), chunks=[];let n=0;
+ try{while(true){const x=await reader.read();if(x.done)break;n+=x.value.length;if(n>max){await reader.cancel();fail(413,'File too large')}chunks.push(x.value)}}finally{reader.releaseLock()}
+ const result=new Uint8Array(n);let pos=0;for(const c of chunks){result.set(c,pos);pos+=c.length}return result;
+}
+async function password(p,salt=random()){
+ const key=await crypto.subtle.importKey('raw',encoder.encode(p),'PBKDF2',false,['deriveBits']);
+ const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:encoder.encode(salt),iterations:100000},key,256);
+ return salt+':'+hex(bits)
+}
+const equal=(a,b)=>{let diff=a.length^b.length;for(let i=0;i<Math.max(a.length,b.length);i++)diff|=(a.charCodeAt(i)||0)^(b.charCodeAt(i)||0);return diff===0};
+async function auth(r,e){
+ const token=r.headers.get('cookie')?.match(/(?:^|;\s*)alm_session=([a-f0-9]{64})(?:;|$)/)?.[1];if(!token)return null;
+ const u=await get(e,'SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.status=\'active\'',await hash(token),now());return u||null;
+}
+async function session(r,e,u){const token=random();await run(e,'INSERT INTO sessions VALUES(?,?,?)',await hash(token),u.id,now()+30*DAY);return json({user:publicUser(u)},200,{'Set-Cookie':cookie(r,token,30*DAY)})}
+async function rate(e,key,max=60,seconds=60){const k=await hash(key+':'+seconds);const row=await get(e,'INSERT INTO rate_limits(key,window,hits) VALUES(?,?,1) ON CONFLICT(key,window) DO UPDATE SET hits=hits+1 RETURNING hits',k,Math.floor(now()/seconds)*seconds);if(row.hits>max)fail(429,'Too many requests. Please try again later')}
+function csrf(r){if(['GET','HEAD','OPTIONS'].includes(r.method))return;const origin=r.headers.get('origin');if(origin!==new URL(r.url).origin)fail(403,'Invalid request origin')}
+const ip=r=>r.headers.get('CF-Connecting-IP')||'local';
+const audit=(e,u,action,kind,target,reason)=>db(e,'INSERT INTO audit(id,actor_id,action,target_type,target_id,reason) VALUES(?,?,?,?,?,?)',id(),u.id,action,kind,target,reason);
+const notify=(e,user,actor,type,target,message=null)=>db(e,'INSERT INTO notifications(id,user_id,actor_id,type,target_id,message) VALUES(?,?,?,?,?,?)',id(),user,actor,type,target,message);
+const visible='v.status=\'published\' AND u.status=\'active\'';
+const blocked='NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.blocker_id=? AND b.blocked_id=v.creator_id) OR (b.blocker_id=v.creator_id AND b.blocked_id=?))';
+const videoCols=`v.id,v.creator_id,v.category_id,v.title,v.description,v.language,v.tags,v.provider,v.duration,v.status,v.review,v.allow_comments,v.featured,v.created_at,v.published_at,u.name,u.username,u.avatar,u.verified,c.sw category_sw,c.en category_en,
+(SELECT COUNT(*) FROM likes WHERE video_id=v.id) likes,(SELECT COUNT(*) FROM comments WHERE video_id=v.id AND hidden=0) comments,(SELECT COUNT(*) FROM views WHERE video_id=v.id) views,
+EXISTS(SELECT 1 FROM likes WHERE video_id=v.id AND user_id=?) liked,EXISTS(SELECT 1 FROM bookmarks WHERE video_id=v.id AND user_id=?) saved,EXISTS(SELECT 1 FROM follows WHERE followed_id=v.creator_id AND follower_id=?) following`;
+const videoJoin=' FROM videos v JOIN users u ON u.id=v.creator_id JOIN categories c ON c.id=v.category_id ';
+async function video(e,vid,u,staff=false){const v=await get(e,`SELECT v.*,u.status owner_status FROM videos v JOIN users u ON u.id=v.creator_id WHERE v.id=?`,vid);if(!v)fail(404,'Video not found');if(!staff&&v.creator_id!==u?.id&&(v.status!=='published'||v.owner_status!=='active'))fail(404,'Video not found');if(!staff&&u&&u.id!==v.creator_id&&await get(e,'SELECT 1 FROM blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?)',u.id,v.creator_id,v.creator_id,u.id))fail(404,'Video not found');return v}
+async function interactVideo(e,vid,u){const v=await video(e,vid,u);if(v.status!=='published'||v.owner_status!=='active')fail(404,'Video unavailable');return v}
+function streamConfigured(e){return Boolean(e.CF_ACCOUNT_ID&&e.CF_STREAM_TOKEN&&/^customer-[a-z0-9]+\.cloudflarestream\.com$/.test(e.CF_STREAM_HOST||''))}
+async function streamCall(e,path,options={}){
+ if(!streamConfigured(e))fail(503,'Cloudflare Stream is not configured');
+ const resp=await fetch('https://api.cloudflare.com/client/v4/accounts/'+e.CF_ACCOUNT_ID+'/stream'+path,{...options,headers:{Authorization:'Bearer '+e.CF_STREAM_TOKEN,'Content-Type':'application/json',...(options.headers||{})}});
+ const data=await resp.json();if(!resp.ok||!data.success)fail(502,'Video service temporarily unavailable');return data.result;
+}
+async function refreshStream(e,v){
+ if(v.status!=='processing'||v.provider!=='stream'||!v.provider_id)return v;
+ const result=await streamCall(e,'/'+encodeURIComponent(v.provider_id));
+ if(result.readyToStream===true){await run(e,"UPDATE videos SET status='published',published_at=unixepoch(),duration=? WHERE id=? AND status='processing'",Number(result.duration)||null,v.id)}
+ else if(result.status?.state==='error'){await run(e,"UPDATE videos SET status='failed' WHERE id=? AND status='processing'",v.id)}
+ return get(e,'SELECT * FROM videos WHERE id=?',v.id)
+}
+function mediaMime(bytes){
+ if(bytes.length>12&&String.fromCharCode(...bytes.slice(4,8))==='ftyp')return 'video/mp4';
+ if(bytes.length>4&&bytes[0]===0x1a&&bytes[1]===0x45&&bytes[2]===0xdf&&bytes[3]===0xa3)return 'video/webm';
+ return null;
+}
+async function media(r,e,u,vid){const v=await video(e,vid,u,isStaff(u,...moderators));if(!['published','hidden','removed'].includes(v.status)||!v.provider_id)fail(404,'Video unavailable');if(v.provider==='stream'){
+ const t=await streamCall(e,'/'+encodeURIComponent(v.provider_id)+'/token',{method:'POST',body:JSON.stringify({exp:now()+300})});return json({provider:'stream',url:'https://'+e.CF_STREAM_HOST+'/'+t.token+'/iframe?autoplay=true&muted=true&loop=true'});
+ }
+ return json({provider:'r2',url:'/api/media/'+v.id})
+}
+async function rawMedia(r,e,u,vid){
+ const v=await video(e,vid,u,isStaff(u,...moderators));if(v.provider!=='r2'||!v.provider_id||!['published','hidden','removed'].includes(v.status))fail(404,'Video unavailable');
+ const head=await e.MEDIA.head(v.provider_id);if(!head)fail(404,'Media missing');
+ const headers={'Content-Type':v.mime||'video/mp4','Accept-Ranges':'bytes','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'};
+ let offset=0,length=head.size,partial=false;const range=r.headers.get('range');
+ if(range){const m=/^bytes=(\d*)-(\d*)$/.exec(range);if(!m||(!m[1]&&!m[2]))return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+head.size}});if(m[1]){offset=Number(m[1]);const end=m[2]?Math.min(Number(m[2]),head.size-1):head.size-1;length=end-offset+1}else{length=Math.min(Number(m[2]),head.size);offset=head.size-length}if(offset>=head.size||length<=0)return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+head.size}});partial=true;headers['Content-Range']=`bytes ${offset}-${offset+length-1}/${head.size}`}
+ headers['Content-Length']=String(length);if(r.method==='HEAD')return new Response(null,{status:partial?206:200,headers});
+ const object=await e.MEDIA.get(v.provider_id,partial?{range:{offset,length}}:{});if(!object)fail(404,'Media missing');return new Response(object.body,{status:partial?206:200,headers});
+}
+async function route(r,e){
+ const url=new URL(r.url),path=url.pathname,method=r.method,parts=path.split('/').filter(Boolean),u=await auth(r,e),uid=u?.id||'';
+ csrf(r);
+ if(method!=='GET'&&method!=='HEAD')await rate(e,'write:'+(uid||ip(r)),120);
+ if(path==='/api/health')return json({ok:true});
+ if(path==='/api/me'&&method==='GET')return json({user:publicUser(u)});
+ if(path==='/api/config'&&method==='GET')return json({provider:e.VIDEO_PROVIDER==='stream'?'stream':'r2',maxUploadMb:Number(e.MAX_UPLOAD_MB)||25,streamConfigured:streamConfigured(e),announcement:(await get(e,"SELECT value FROM settings WHERE key='announcement'"))?.value||''});
+ if(path==='/api/auth/register'&&method==='POST'){
+ await rate(e,'signup:'+ip(r),8,3600);const b=await body(r),email=required(b.email,254).toLowerCase(),username=required(b.username,30).toLowerCase(),name=required(b.name,80),p=b.password;
+ if(!/^\S+@\S+\.\S+$/.test(email)||!/^[a-z0-9_]{3,30}$/.test(username)||typeof p!=='string'||p.length<10||p.length>128)fail(400,'Use a valid email, username (3–30 letters/numbers/underscore) and password (10–128 characters)');
+ if(await get(e,'SELECT 1 FROM users WHERE email=? OR username=?',email,username))fail(409,'Email or username already registered');
+ const user={id:id(),email,username,name,bio:'',avatar:null,language:validLanguage(b.language),role:'user',verified:0,status:'active'};
+ try{await run(e,'INSERT INTO users(id,email,username,name,password_hash,language) VALUES(?,?,?,?,?,?)',user.id,email,username,name,await password(p),user.language)}catch(err){if(String(err).includes('UNIQUE'))fail(409,'Email or username already registered');throw err}
+ return session(r,e,user);
+ }
+ if(path==='/api/auth/login'&&method==='POST'){
+ await rate(e,'login:'+ip(r),12,60);const b=await body(r),email=required(b.email,254).toLowerCase(),p=b.password;if(typeof p!=='string'||p.length>128)fail(400,'Invalid credentials');
+ const user=await get(e,'SELECT * FROM users WHERE email=?',email);const stored=user?.password_hash||'0'.repeat(64)+':'+'0'.repeat(64);const calculated=await password(p,stored.split(':')[0]);if(!user||!equal(stored,calculated)||user.status!=='active')fail(401,'Invalid credentials or unavailable account');return session(r,e,user)
+ }
+ if(path==='/api/auth/logout'&&method==='POST'){const tok=r.headers.get('cookie')?.match(/(?:^|;\s*)alm_session=([a-f0-9]{64})/)?.[1];if(tok)await run(e,'DELETE FROM sessions WHERE token_hash=?',await hash(tok));return json({ok:true},200,{'Set-Cookie':cookie(r,'',0)})}
+ if(path==='/api/me'&&method==='PATCH'){need(u);const b=await body(r);await run(e,'UPDATE users SET name=?,bio=?,language=? WHERE id=?',required(b.name,80),safe(b.bio,300),validLanguage(b.language),uid);return json({user:publicUser(await get(e,'SELECT * FROM users WHERE id=?',uid))})}
+ if(path==='/api/me'&&method==='DELETE'){
+ need(u);if(u.role==='super_admin')fail(403,'Transfer super admin responsibility first');const b=await body(r);if(typeof b.password!=='string'||b.password.length>128||!equal(u.password_hash,await password(b.password,u.password_hash.split(':')[0])))fail(403,'Invalid password');
+ const media=await all(e,'SELECT provider,provider_id FROM videos WHERE creator_id=? AND provider_id IS NOT NULL',uid);for(const v of media){if(v.provider==='r2')await e.MEDIA.delete(v.provider_id);else await streamCall(e,'/'+encodeURIComponent(v.provider_id),{method:'DELETE'})}
+ await batch(e,[db(e,'UPDATE reports SET resolved_by=NULL WHERE resolved_by=?',uid),db(e,'DELETE FROM users WHERE id=?',uid)]);return json({ok:true},200,{'Set-Cookie':cookie(r,'',0)})
+ }
+ if(path==='/api/categories'&&method==='GET')return json({items:await all(e,'SELECT * FROM categories WHERE active=1 ORDER BY position,id')});
+ if(path==='/api/feed'&&method==='GET'){
+ const mode=url.searchParams.get('mode')||'for_you',category=safe(url.searchParams.get('category'),60),q=safe(url.searchParams.get('q'),100),creator=safe(url.searchParams.get('creator'),64),limit=10,offset=Math.max(0,Math.min(10000,Number.parseInt(url.searchParams.get('offset')||'0')||0));
+ let where=visible+' AND '+blocked,args=[uid,uid,uid,uid,uid];
+ if(mode==='following'){where+=' AND EXISTS(SELECT 1 FROM follows WHERE follower_id=? AND followed_id=v.creator_id)';args.push(uid)}
+ if(mode==='saved'){need(u);where+=' AND EXISTS(SELECT 1 FROM bookmarks WHERE user_id=? AND video_id=v.id)';args.push(uid)}
+ if(mode==='mine'){need(u);where='v.creator_id=?';args=[uid,uid,uid,uid]}
+ if(category){where+=' AND v.category_id=?';args.push(category)}
+ if(creator){where+=' AND v.creator_id=?';args.push(creator)}
+ if(q){where+=" AND (v.title LIKE ? OR v.description LIKE ? OR v.tags LIKE ? OR u.username LIKE ? OR u.name LIKE ?)";args.push(...Array(5).fill('%'+q+'%'))}
+ const sort=mode==='trending'?'(views+likes*3+comments*2) DESC,v.published_at DESC,v.id DESC':mode==='for_you'?'v.featured DESC,following DESC,(v.published_at/86400) DESC,(likes*3+comments*2+views) DESC,v.published_at DESC,v.id DESC':'v.created_at DESC,v.id DESC';
+ const items=await all(e,'SELECT '+videoCols+videoJoin+'WHERE '+where+' ORDER BY '+sort+' LIMIT ? OFFSET ?',...args,limit+1,offset);
+ return json({items:items.slice(0,limit),next:items.length>limit?offset+limit:null})
+ }
+ if(path==='/api/search/users'&&method==='GET'){const q=safe(url.searchParams.get('q'),100);return json({items:await all(e,"SELECT id,username,name,bio,avatar,verified FROM users WHERE status='active' AND (username LIKE ? OR name LIKE ?) AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.blocker_id=? AND b.blocked_id=users.id) OR (b.blocker_id=users.id AND b.blocked_id=?)) ORDER BY verified DESC,username LIMIT 30",'%'+q+'%','%'+q+'%',uid,uid)})}
+ if(path==='/api/videos'&&method==='POST'){
+ need(u);await rate(e,'upload-intent:'+uid,10,3600);if((await get(e,"SELECT value FROM settings WHERE key='uploads_enabled'"))?.value!=='true')fail(403,'Uploads temporarily disabled');
+ const b=await body(r),title=required(b.title,140),category=required(b.category,64);if(!await get(e,'SELECT 1 FROM categories WHERE id=? AND active=1',category))fail(400,'Choose an active category');if(b.rights!==true)fail(400,'Confirm you have permission to share this video');
+ const vid=id(),provider=e.VIDEO_PROVIDER==='stream'?'stream':'r2';let uploadUrl=null,providerId=null;
+ if(provider==='stream'){const result=await streamCall(e,'/direct_upload',{method:'POST',body:JSON.stringify({maxDurationSeconds:600,requireSignedURLs:true,meta:{name:title},creator:uid})});uploadUrl=result.uploadURL;providerId=result.uid}
+ await run(e,'INSERT INTO videos(id,creator_id,category_id,title,description,language,tags,provider,provider_id,allow_comments) VALUES(?,?,?,?,?,?,?,?,?,?)',vid,uid,category,title,safe(b.description,3000),validLanguage(b.language),safe(b.tags,250),provider,providerId,b.comments===false?0:1);
+ return json({id:vid,provider,uploadUrl:uploadUrl||'/api/videos/'+vid+'/upload'},201)
+ }
+ if(parts[1]==='media'&&parts[2]&&['GET','HEAD'].includes(method))return rawMedia(r,e,u,parts[2]);
+ if(parts[1]==='videos'&&parts[2]){
+ const vid=parts[2],action=parts[3];
+ if(!action&&method==='GET'){await interactVideo(e,vid,u);return json({video:await get(e,'SELECT '+videoCols+videoJoin+'WHERE v.id=?',uid,uid,uid,vid)})}
+ if(action==='play'&&method==='GET')return media(r,e,u,vid);
+ if(action==='upload'&&method==='PUT'){
+ need(u);const v=await video(e,vid,u);if(v.creator_id!==uid||v.provider!=='r2'||v.status!=='processing')fail(403,'Upload not permitted');
+ const max=Math.min(80,Number(e.MAX_UPLOAD_MB)||25)*1024*1024;if(Number(r.headers.get('content-length'))>max)fail(413,'File too large');
+ const bytes=await bounded(r.body,max),mime=mediaMime(bytes);if(!mime)fail(415,'Use an MP4 or WebM video');
+ const key='videos/'+vid+'/'+id();await e.MEDIA.put(key,bytes,{httpMetadata:{contentType:mime}});
+ const result=await run(e,"UPDATE videos SET provider_id=?,mime=?,status='published',published_at=unixepoch() WHERE id=? AND status='processing' AND creator_id=?",key,mime,vid,uid);
+ if(!result.meta.changes){await e.MEDIA.delete(key);fail(409,'Upload already completed')}return json({ok:true,status:'published'})
+ }
+ if(action==='status'&&method==='GET'){need(u);let v=await video(e,vid,u);if(v.creator_id!==uid&&!isStaff(u,...moderators))fail(403,'Permission denied');if(v.provider==='stream')v=await refreshStream(e,v);return json({status:v.status,review:v.review})}
+ if(action==='view'&&method==='POST'){await interactVideo(e,vid,u);const b=await body(r);const viewer=uid||await hash((e.VIEW_SALT||'local')+':'+ip(r)+':'+Math.floor(now()/DAY));await run(e,'INSERT INTO views(video_id,viewer,day,watched_seconds) VALUES(?,?,?,?) ON CONFLICT(video_id,viewer,day) DO UPDATE SET watched_seconds=MAX(watched_seconds,excluded.watched_seconds)',vid,viewer,Math.floor(now()/DAY),Math.min(7200,Math.max(0,Math.floor(Number(b.seconds)||0))));return json({ok:true})}
+ if(['like','save'].includes(action)&&['PUT','DELETE'].includes(method)){need(u);const v=await interactVideo(e,vid,u),table=action==='like'?'likes':'bookmarks';if(method==='PUT'){const res=await run(e,'INSERT OR IGNORE INTO '+table+'(user_id,video_id) VALUES(?,?)',uid,vid);if(action==='like'&&res.meta.changes&&v.creator_id!==uid)await batch(e,[notify(e,v.creator_id,uid,'like',vid)])}else await run(e,'DELETE FROM '+table+' WHERE user_id=? AND video_id=?',uid,vid);return json({ok:true,count:(await get(e,'SELECT COUNT(*) n FROM '+table+' WHERE video_id=?',vid)).n})}
+ if(action==='comments'&&method==='GET'){await interactVideo(e,vid,u);return json({items:await all(e,'SELECT c.id,c.body,c.parent_id,c.created_at,u.id user_id,u.username,u.name,u.verified FROM comments c JOIN users u ON u.id=c.user_id WHERE c.video_id=? AND c.hidden=0 AND u.status=\'active\' AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.blocker_id=? AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=?)) ORDER BY c.created_at DESC LIMIT 100',vid,uid,uid)})}
+ if(action==='comments'&&method==='POST'){need(u);await rate(e,'comment:'+uid,30);const v=await interactVideo(e,vid,u);if(!v.allow_comments)fail(403,'Comments disabled');const b=await body(r),message=required(b.body,2000),cid=id(),parent=b.parent?required(b.parent,64):null;if(parent&&!await get(e,'SELECT 1 FROM comments WHERE id=? AND video_id=? AND hidden=0',parent,vid))fail(400,'Invalid reply');const stmts=[db(e,'INSERT INTO comments(id,user_id,video_id,parent_id,body) VALUES(?,?,?,?,?)',cid,uid,vid,parent,message)];if(v.creator_id!==uid)stmts.push(notify(e,v.creator_id,uid,'comment',vid));await batch(e,stmts);return json({id:cid},201)}
+ if(action==='appeal'&&method==='POST'){need(u);const v=await video(e,vid,u);if(v.creator_id!==uid||!['hidden','removed'].includes(v.status))fail(403,'Appeal unavailable');const b=await body(r);if(await get(e,"SELECT 1 FROM appeals WHERE video_id=? AND status='open'",vid))fail(409,'Appeal already submitted');await run(e,'INSERT INTO appeals(id,user_id,video_id,reason) VALUES(?,?,?,?)',id(),uid,vid,required(b.reason,2000));return json({ok:true},201)}
+ if(!action&&method==='PATCH'){need(u);const v=await video(e,vid,u);if(v.creator_id!==uid)fail(403,'Permission denied');const b=await body(r);await run(e,'UPDATE videos SET title=?,description=?,allow_comments=? WHERE id=?',required(b.title,140),safe(b.description,3000),b.comments===false?0:1,vid);return json({ok:true})}
+ if(!action&&method==='DELETE'){need(u);const v=await video(e,vid,u);if(v.creator_id!==uid)fail(403,'Permission denied');if(v.provider_id){if(v.provider==='r2')await e.MEDIA.delete(v.provider_id);else await streamCall(e,'/'+encodeURIComponent(v.provider_id),{method:'DELETE'})}await run(e,'DELETE FROM videos WHERE id=?',vid);return json({ok:true})}
+ }
+ if(parts[1]==='comments'&&parts[2]&&method==='DELETE'){need(u);const c=await get(e,'SELECT * FROM comments WHERE id=?',parts[2]);if(!c||c.user_id!==uid)fail(404,'Comment not found');await run(e,'DELETE FROM comments WHERE id=?',c.id);return json({ok:true})}
+ if(parts[1]==='users'&&parts[2]){
+ const target=parts[2],action=parts[3],person=await get(e,"SELECT id,name,username,bio,avatar,verified,status,created_at FROM users WHERE id=? AND status='active'",target);if(!person)fail(404,'User not found');if(!action&&method==='GET'){
+ if(u&&await get(e,'SELECT 1 FROM blocks WHERE blocker_id=? AND blocked_id=?',target,uid))fail(404,'User not found');
+ return json({profile:{...person,followers:(await get(e,'SELECT COUNT(*) n FROM follows WHERE followed_id=?',target)).n,following:(await get(e,'SELECT COUNT(*) n FROM follows WHERE follower_id=?',target)).n,isFollowing:!!await get(e,'SELECT 1 FROM follows WHERE follower_id=? AND followed_id=?',uid,target),isBlocked:!!await get(e,'SELECT 1 FROM blocks WHERE blocker_id=? AND blocked_id=?',uid,target)}})
+ }
+ if(['follow','block'].includes(action)&&['PUT','DELETE'].includes(method)){need(u);if(target===uid)fail(400,'Cannot target your own account');const follow=action==='follow',table=follow?'follows':'blocks',col1=follow?'follower_id':'blocker_id',col2=follow?'followed_id':'blocked_id';if(method==='PUT'){if(follow&&await get(e,'SELECT 1 FROM blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?)',uid,target,target,uid))fail(403,'User blocked');const result=await run(e,`INSERT OR IGNORE INTO ${table}(${col1},${col2}) VALUES(?,?)`,uid,target);if(follow&&result.meta.changes)await batch(e,[notify(e,target,uid,'follow',uid)]);if(!follow)await run(e,'DELETE FROM follows WHERE (follower_id=? AND followed_id=?) OR (follower_id=? AND followed_id=?)',uid,target,target,uid)}else await run(e,`DELETE FROM ${table} WHERE ${col1}=? AND ${col2}=?`,uid,target);return json({ok:true})}
+ }
+ if(path==='/api/reports'&&method==='POST'){need(u);await rate(e,'report:'+uid,20,3600);const b=await body(r),kind=b.type,target=required(b.target,64);if(!['video','user','comment'].includes(kind))fail(400,'Invalid report type');const table={video:'videos',user:'users',comment:'comments'}[kind];if(!await get(e,'SELECT 1 FROM '+table+' WHERE id=?',target))fail(404,'Target not found');await run(e,'INSERT OR IGNORE INTO reports(id,reporter_id,target_type,target_id,reason,details) VALUES(?,?,?,?,?,?)',id(),uid,kind,target,required(b.reason,100),safe(b.details,2000));return json({ok:true},201)}
+ if(path==='/api/notifications'&&method==='GET'){need(u);return json({items:await all(e,'SELECT n.*,u.name actor FROM notifications n LEFT JOIN users u ON u.id=n.actor_id WHERE n.user_id=? ORDER BY n.created_at DESC LIMIT 100',uid)})}
+ if(path==='/api/notifications/read'&&method==='POST'){need(u);await run(e,'UPDATE notifications SET read_at=unixepoch() WHERE user_id=? AND read_at IS NULL',uid);return json({ok:true})}
+ if(path==='/api/verification'&&method==='POST'){need(u);const b=await body(r);if(u.verified||await get(e,"SELECT 1 FROM verification_requests WHERE user_id=? AND status='open'",uid))fail(409,'Already verified or pending');await run(e,'INSERT INTO verification_requests(id,user_id,details) VALUES(?,?,?)',id(),uid,required(b.details,2000));return json({ok:true},201)}
+ if(parts[1]==='admin')return admin(r,e,u,parts.slice(2),url);
+ fail(404,'Not found')
+}
+async function admin(r,e,u,parts,url){
+ permit(u,...STAFF);const [section,target,action]=parts,method=r.method,offset=Math.max(0,Math.min(100000,Number.parseInt(url.searchParams.get('offset')||'0')||0));
+ if(section==='overview'&&method==='GET'){
+ const metrics=await get(e,`SELECT (SELECT COUNT(*) FROM users) users,(SELECT COUNT(*) FROM users WHERE status='active') active,(SELECT COUNT(*) FROM videos WHERE status='published') videos,(SELECT COUNT(*) FROM views) views,(SELECT COUNT(*) FROM likes) likes,(SELECT COUNT(*) FROM comments WHERE hidden=0) comments,(SELECT COUNT(*) FROM reports WHERE status='open') reports,(SELECT COUNT(*) FROM videos WHERE status='published' AND review='pending') pending,(SELECT COUNT(*) FROM users WHERE created_at>=unixepoch()-86400) new_users`);
+ return json({metrics,days:await all(e,'SELECT day,COUNT(*) views,SUM(watched_seconds) watch FROM views GROUP BY day ORDER BY day DESC LIMIT 14')})
+ }
+ if(section==='videos'&&method==='GET'){permit(u,...moderators,'content_manager');let query="SELECT v.id,v.title,v.status,v.review,v.featured,v.provider,v.creator_id,u.username,v.created_at,v.category_id FROM videos v JOIN users u ON u.id=v.creator_id";let args=[];if(url.searchParams.get('pending')==='1'){query+=" WHERE v.review='pending' AND v.status='published'"}return json({items:await all(e,query+' ORDER BY v.created_at DESC LIMIT 51 OFFSET ?',...args,offset)})}
+ if(section==='videos'&&target&&method==='PATCH'){
+ const b=await body(r),a=b.action,reason=required(b.reason,1000);
+ if(a==='feature'||a==='unfeature')permit(u,...managers);else permit(u,...moderators);
+ const v=await video(e,target,u,true);let statement;
+ if(a==='approve'&&v.status==='published')statement=db(e,"UPDATE videos SET review='approved' WHERE id=?",target);
+ else if(a==='hide'||a==='remove'){if(!['published','hidden','removed'].includes(v.status))fail(400,'Video not processed');statement=db(e,"UPDATE videos SET status=?,review='actioned' WHERE id=?",a==='hide'?'hidden':'removed',target)}
+ else if(a==='restore'&&['hidden','removed'].includes(v.status)&&v.provider_id)statement=db(e,"UPDATE videos SET status='published',review='approved' WHERE id=?",target);
+ else if(['feature','unfeature'].includes(a))statement=db(e,'UPDATE videos SET featured=? WHERE id=?',a==='feature'?1:0,target);else fail(400,'Invalid action');
+ await batch(e,[statement,audit(e,u,a,'video',target,reason),notify(e,v.creator_id,u.id,'moderation',target,a+': '+reason)]);return json({ok:true})
+ }
+ if(section==='users'&&method==='GET'){permit(u,...admins,'support');return json({items:await all(e,'SELECT id,email,username,name,role,status,verified,created_at FROM users ORDER BY created_at DESC LIMIT 51 OFFSET ?',offset)})}
+ if(section==='users'&&target&&method==='PATCH'){permit(u,...admins);const b=await body(r),person=await get(e,'SELECT * FROM users WHERE id=?',target);if(!person)fail(404,'User not found');if(target===u.id||person.role==='super_admin'||(u.role!=='super_admin'&&person.role!=='user'))fail(403,'Protected account');const reason=required(b.reason,1000),a=b.action;let statement;
+ if(['active','suspended','banned'].includes(a))statement=db(e,'UPDATE users SET status=? WHERE id=?',a,target);
+ else if(['verify','unverify'].includes(a))statement=db(e,'UPDATE users SET verified=? WHERE id=?',a==='verify'?1:0,target);
+ else if(a==='role'){permit(u,'super_admin');if(!['user',...STAFF.filter(r=>r!=='super_admin')].includes(b.role))fail(400,'Invalid role');statement=db(e,'UPDATE users SET role=? WHERE id=?',b.role,target)}else fail(400,'Invalid action');
+ const stmts=[statement,audit(e,u,a,'user',target,reason)];if(['suspended','banned','role'].includes(a))stmts.push(db(e,'DELETE FROM sessions WHERE user_id=?',target));await batch(e,stmts);return json({ok:true})
+ }
+ if(section==='reports'&&method==='GET'){permit(u,...moderators);return json({items:await all(e,'SELECT r.*,u.username reporter FROM reports r JOIN users u ON u.id=r.reporter_id ORDER BY (r.status=\'open\') DESC,r.created_at DESC LIMIT 51 OFFSET ?',offset)})}
+ if(section==='reports'&&target&&method==='PATCH'){permit(u,...moderators);const b=await body(r),status=b.status;if(!['resolved','dismissed'].includes(status))fail(400,'Invalid status');const reason=required(b.reason,1000);if(!await get(e,'SELECT 1 FROM reports WHERE id=?',target))fail(404,'Report not found');await batch(e,[db(e,'UPDATE reports SET status=?,resolution=?,resolved_by=?,resolved_at=unixepoch() WHERE id=?',status,reason,u.id,target),audit(e,u,status,'report',target,reason)]);return json({ok:true})}
+ if(section==='comments'&&method==='GET'){permit(u,...moderators);return json({items:await all(e,'SELECT c.id,c.body,c.hidden,c.video_id,u.username,c.created_at FROM comments c JOIN users u ON u.id=c.user_id ORDER BY c.created_at DESC LIMIT 51 OFFSET ?',offset)})}
+ if(section==='comments'&&target&&method==='PATCH'){permit(u,...moderators);const b=await body(r);if(!await get(e,'SELECT 1 FROM comments WHERE id=?',target))fail(404,'Comment not found');if(!['hide','restore'].includes(b.action))fail(400,'Invalid action');await batch(e,[db(e,'UPDATE comments SET hidden=? WHERE id=?',b.action==='hide'?1:0,target),audit(e,u,b.action,'comment',target,required(b.reason,1000))]);return json({ok:true})}
+ if(section==='categories'&&method==='GET'){permit(u,...managers);return json({items:await all(e,'SELECT * FROM categories ORDER BY position,id')})}
+ if(section==='categories'&&method==='POST'){permit(u,...managers);const b=await body(r),slug=required(b.id,60).toLowerCase();if(!/^[a-z0-9-]+$/.test(slug))fail(400,'Invalid category ID');await batch(e,[db(e,'INSERT INTO categories(id,sw,en,active,position) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET sw=excluded.sw,en=excluded.en,active=excluded.active,position=excluded.position',slug,required(b.sw,80),required(b.en,80),b.active===false?0:1,Math.max(0,Math.min(10000,Math.floor(Number(b.position)||0)))),audit(e,u,'upsert','category',slug,'Category updated')]);return json({ok:true})}
+ if(section==='appeals'&&method==='GET'){permit(u,...moderators);return json({items:await all(e,'SELECT a.*,v.title,u.username FROM appeals a JOIN videos v ON v.id=a.video_id JOIN users u ON u.id=a.user_id ORDER BY (a.status=\'open\') DESC,a.created_at DESC LIMIT 51 OFFSET ?',offset)})}
+ if(section==='appeals'&&target&&method==='PATCH'){permit(u,...moderators);const b=await body(r),a=await get(e,"SELECT * FROM appeals WHERE id=? AND status='open'",target);if(!a)fail(404,'Appeal not found');if(!['accepted','rejected'].includes(b.status))fail(400,'Invalid decision');const reason=required(b.reason,1000);const stmts=[db(e,'UPDATE appeals SET status=?,decision=? WHERE id=?',b.status,reason,target),audit(e,u,b.status,'appeal',target,reason),notify(e,a.user_id,u.id,'appeal',a.video_id,b.status+': '+reason)];if(b.status==='accepted')stmts.push(db(e,"UPDATE videos SET status='published',review='approved' WHERE id=? AND status IN ('hidden','removed') AND provider_id IS NOT NULL",a.video_id));await batch(e,stmts);return json({ok:true})}
+ if(section==='verifications'&&method==='GET'){permit(u,...admins);return json({items:await all(e,'SELECT v.*,u.username FROM verification_requests v JOIN users u ON u.id=v.user_id ORDER BY (v.status=\'open\') DESC,v.created_at DESC LIMIT 51 OFFSET ?',offset)})}
+ if(section==='verifications'&&target&&method==='PATCH'){permit(u,...admins);const b=await body(r),v=await get(e,"SELECT * FROM verification_requests WHERE id=? AND status='open'",target);if(!v)fail(404,'Request not found');if(!['approved','rejected'].includes(b.status))fail(400,'Invalid status');const reason=required(b.reason,1000),stmts=[db(e,'UPDATE verification_requests SET status=? WHERE id=?',b.status,target),audit(e,u,b.status,'verification',target,reason),notify(e,v.user_id,u.id,'verification',null,b.status+': '+reason)];if(b.status==='approved')stmts.push(db(e,'UPDATE users SET verified=1 WHERE id=?',v.user_id));await batch(e,stmts);return json({ok:true})}
+ if(section==='audit'&&method==='GET'){permit(u,...admins);return json({items:await all(e,'SELECT a.*,u.username actor FROM audit a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.created_at DESC LIMIT 51 OFFSET ?',offset)})}
+ if(section==='settings'&&method==='GET'){permit(u,...admins);return json({items:await all(e,'SELECT * FROM settings ORDER BY key')})}
+ if(section==='settings'&&method==='POST'){permit(u,...admins);const b=await body(r),key=b.key,value=key==='uploads_enabled'?(b.value===true||b.value==='true'?'true':'false'):safe(b.value,500);if(!['uploads_enabled','announcement'].includes(key))fail(400,'Invalid setting');await batch(e,[db(e,'UPDATE settings SET value=? WHERE key=?',value,key),audit(e,u,'update','setting',key,'Setting changed')]);return json({ok:true})}
+ fail(404,'Admin route not found')
+}
+export default {
+ async fetch(r,e){try{const url=new URL(r.url);if(url.pathname.startsWith('/api/'))return await route(r,e);const response=await e.ASSETS.fetch(r);const h=new Headers(response.headers);h.set('X-Content-Type-Options','nosniff');h.set('Referrer-Policy','strict-origin-when-cross-origin');h.set('X-Frame-Options','DENY');h.set('Permissions-Policy','camera=(self), microphone=(self), geolocation=()');h.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src https://*.cloudflarestream.com; connect-src 'self' https://upload.videodelivery.net https://*.cloudflarestream.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");return new Response(response.body,{status:response.status,headers:h})}catch(err){if(!err.status)console.error(err);return json({error:err.status?err.message:'Unexpected server error'},err.status||500)}},
+ async scheduled(event,e){await run(e,'DELETE FROM sessions WHERE expires_at<?',now());await run(e,'DELETE FROM rate_limits WHERE window<?',now()-2*DAY);if(streamConfigured(e)){for(const v of await all(e,"SELECT * FROM videos WHERE provider='stream' AND status='processing' ORDER BY created_at LIMIT 30")){try{await refreshStream(e,v)}catch(err){console.error('Stream sync',v.id,err.message)}}}}
+};
