@@ -1,5 +1,9 @@
 name: Verify live pilot and publish Android test release
 on:
+  workflow_run:
+    workflows: ['Android APK and native build validation']
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       android_run_id:
@@ -19,12 +23,14 @@ concurrency:
   cancel-in-progress: false
 jobs:
   pilot:
+    # Automatic publishing is limited to this specific trusted main-branch pilot build.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_sha == 'c36530dafe9fff3861d66f015a1924d196acbc03')
     runs-on: ubuntu-latest
     env:
       LIVE_URL: https://almukhbity-tv.tidatzacademy.workers.dev
       GH_TOKEN: ${{ github.token }}
-      ANDROID_RUN_ID: ${{ inputs.android_run_id }}
-      RELEASE_TAG: ${{ inputs.release_tag }}
+      ANDROID_RUN_ID: ${{ inputs.android_run_id || github.event.workflow_run.id }}
+      RELEASE_TAG: ${{ inputs.release_tag || 'v0.1.1-pilot.2' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -83,6 +89,8 @@ jobs:
           test "${ANDROID_RUN_ID}" != ''
           test "$(gh run view "$ANDROID_RUN_ID" --json conclusion --jq .conclusion)" = success
           test "$(gh run view "$ANDROID_RUN_ID" --json workflowName --jq .workflowName)" = 'Android APK and native build validation'
+          test "$(gh run view "$ANDROID_RUN_ID" --json headBranch --jq .headBranch)" = main
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then test "$(gh run view "$ANDROID_RUN_ID" --json headSha --jq .headSha)" = c36530dafe9fff3861d66f015a1924d196acbc03; fi
           mkdir -p release/apk release/aab
           gh run download "$ANDROID_RUN_ID" --name almukhbity-tv-android-apk-test --dir release/apk
           gh run download "$ANDROID_RUN_ID" --name almukhbity-tv-android-aab-test --dir release/aab
