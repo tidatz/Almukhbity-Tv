@@ -915,6 +915,15 @@ class _VideoPanelState extends State<VideoPanel>
         httpHeaders: stream ? {} : api.headers,
       );
       await p.initialize();
+      if (p.value.size.width <= 0 || p.value.size.height <= 0) {
+        await p.dispose();
+        throw Exception(
+          txt(
+            'Video hii haina picha inayoweza kuchezwa.',
+            'This video has no playable image.',
+          ),
+        );
+      }
       if (!mounted || g != gen || !widget.active) {
         await p.dispose();
         return;
@@ -1959,6 +1968,10 @@ class _UploadState extends State<UploadPage> {
       final controller = VideoPlayerController.file(File(selected.path));
       try {
         await controller.initialize();
+        if (controller.value.size.width <= 0 ||
+            controller.value.size.height <= 0) {
+          throw Exception('No playable video image');
+        }
         if (!mounted || g != selectedGeneration) {
           await controller.dispose();
           return;

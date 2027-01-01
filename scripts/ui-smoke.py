@@ -51,6 +51,13 @@ with sync_playwright() as p:
  page.set_viewport_size({'width':320,'height':640});page.locator('.mobile-nav [data-page=home]').click();page.locator('.feed-item').first.wait_for()
  assert page.locator('.shell').evaluate('(e)=>e.scrollWidth<=e.clientWidth')
  expect(page.locator('.feed-brand img')).to_be_visible();page.screenshot(path='.tmp/v110-small.png')
+ page.locator('.mobile-nav [data-page=upload]').click();page.locator('.create-form').wait_for()
+ page.locator('#video-file').set_input_files(str(Path('.tmp/UI-audio-only.webm').resolve()))
+ page.locator('.publish-now').click()
+ expect(page.locator('#upload-status')).to_contain_text('Faili halina picha',timeout=25000)
+ expect(page.locator('.upload-preview')).to_be_visible()
+ page.locator('[data-act=discard-draft]').click();expect(page.locator('.publish-now')).to_be_disabled()
+ print('Audio-only source rejected before publishing; selection and recovery preserved')
  assert not errors,errors
  # desktop feed check
  page.set_viewport_size({'width':1440,'height':900});page.goto('http://localhost:8789/');page.locator('.feed-item').first.wait_for();page.locator('.feed-item video').first.wait_for();page.screenshot(path='.tmp/v110-desktop.png');print('desktop rendered')

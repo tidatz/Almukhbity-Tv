@@ -30,6 +30,7 @@ export async function prepareVideo(file,{remaining=Infinity,lang='sw',onProgress
   const capture=player.captureStream?.bind(player)||player.mozCaptureStream?.bind(player);
   if(!capture||typeof MediaRecorder==='undefined')throw Error(message(lang,'Kifaa hiki hakina huduma ya kubadili video. Tumia MP4/WebM au app ya Android.','This browser cannot convert video. Use MP4/WebM or the Android app.'));
   await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error(message(lang,'Video haijafunguka.','Video could not be opened.'))),20000);player.onloadeddata=()=>{clearTimeout(timer);resolve()};player.onerror=()=>{clearTimeout(timer);reject(Error(message(lang,'Kifaa hiki hakiwezi kusoma aina hii ya video.','This device cannot decode this video format.')))};player.load()});
+  if(player.videoWidth<=0||player.videoHeight<=0)throw Error(message(lang,'Faili halina picha ya video inayoweza kuchezwa. Chagua MP4/H.264 au video nyingine.','This file has no playable video image. Choose MP4/H.264 or a different video.'));
   if(!Number.isFinite(player.duration)||player.duration<=0)throw Error(message(lang,'Muda wa video haujulikani.','Video duration is unavailable.'));
   const candidates=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/webm;codecs=vp8,opus','video/webm','video/mp4'];
   const mime=candidates.find(x=>MediaRecorder.isTypeSupported(x));if(!mime)throw Error(message(lang,'Hakuna encoder ya video inayopatikana.','No compatible video encoder is available.'));

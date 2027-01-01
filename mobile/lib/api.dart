@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_compress/flutter_compress.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
+import 'package:video_player/video_player.dart';
 
 typedef Data = Map<String, dynamic>;
 List<Data> rows(dynamic items) => (items as List? ?? [])
@@ -250,7 +252,26 @@ class Api extends ChangeNotifier {
           h[1] == 0x45 &&
           h[2] == 0xdf &&
           h[3] == 0xa3;
+      bool avc = false;
+      if (mp4) {
+        final sample = 2 * 1048576;
+        final probe = BytesBuilder();
+        await for (final bytes in file.openRead(
+          0,
+          size < sample ? size : sample,
+        )) {
+          probe.add(bytes);
+        }
+        if (size > sample) {
+          await for (final bytes in file.openRead(size - sample, size)) {
+            probe.add(bytes);
+          }
+        }
+        final marker = latin1.decode(probe.takeBytes());
+        avc = marker.contains('avc1') || marker.contains('avc3');
+      }
       if (forceConversion ||
+          (mp4 && !avc) ||
           (!mp4 && !webm) ||
           file.name.toLowerCase().endsWith('.mov') ||
           size > max) {
@@ -279,6 +300,24 @@ class Api extends ChangeNotifier {
             'Not enough storage even after compression.',
           ),
         );
+      // Reject audio-only or unreadable output before creating a server video record.
+      onStage?.call(t('Inahakiki video…', 'Checking video…'));
+      final checker = VideoPlayerController.file(File(file.path));
+      try {
+        await checker.initialize().timeout(const Duration(seconds: 20));
+        if (checker.value.size.width <= 0 ||
+            checker.value.size.height <= 0 ||
+            checker.value.duration.inMilliseconds <= 0) {
+          throw Exception(
+            t(
+              'Faili halina picha ya video inayoweza kuchezwa. Chagua video nyingine.',
+              'This file has no playable video image. Choose a different video.',
+            ),
+          );
+        }
+      } finally {
+        await checker.dispose();
+      }
       onStage?.call(t('Inapakia video…', 'Uploading video…'));
       progress(0);
       intent = await request(
