@@ -2,6 +2,8 @@
 export const MAX_VIDEO_BYTES=200_000_000;
 const message=(lang,sw,en)=>lang==='sw'?sw:en;
 const error=(lang,sw,en)=>Error(message(lang,sw,en));
+const sizeError=lang=>Object.assign(error(lang,'Video iliyobanwa bado ni kubwa kuliko kikomo.','The compressed video still exceeds the upload limit.'),{code:'VIDEO_SIZE'});
+
 export function uploadBudget(config={}){
  const limit=Math.min(MAX_VIDEO_BYTES,Number(config.maxUploadBytes)||(Number(config.maxUploadMb)||200)*1_000_000);
  return Math.max(0,Math.min(limit,config.chunkUpload?Number(config.storageRemainingBytes)||0:config.provider==='stream'?190_000_000:limit));
@@ -89,7 +91,16 @@ async function repairWebmDuration(blob,seconds){
  const duration=new Uint8Array(11);duration.set([0x44,0x89,0x88]);new DataView(duration.buffer).setFloat64(3,seconds*1e9/scale);
  return new Blob([blob.slice(0,info.sz),sizeBytes(info.size+duration.length),blob.slice(info.start,info.end),duration,blob.slice(info.end)],{type:'video/webm'});
 }
-export async function prepareVideo(file,{remaining=MAX_VIDEO_BYTES,lang='sw',onProgress=()=>{},audioContext=null,forceConversion=false}={}){
+export async function prepareVideo(file,options={}){
+ try{return await prepareAttempt(file,options)}
+ catch(err){
+  if(err?.code!=='VIDEO_SIZE')throw err;
+  options.onProgress?.(0);
+  return prepareAttempt(file,{...options,audioContext:openConversionAudio(),forceConversion:true,bitrateScale:.55});
+ }
+}
+async function prepareAttempt(file,{remaining=MAX_VIDEO_BYTES,lang='sw',onProgress=()=>{},audioContext=null,forceConversion=false,bitrateScale=1}={}){
+
  const budget=Math.min(MAX_VIDEO_BYTES,remaining);
  if(!file||!file.size)throw error(lang,'Chagua video kwanza.','Select a video first.');
  if(!(budget>0))throw error(lang,'Hifadhi ya video imejaa.','Video storage is full.');
@@ -109,11 +120,14 @@ export async function prepareVideo(file,{remaining=MAX_VIDEO_BYTES,lang='sw',onP
   const mime=candidates.find(x=>MediaRecorder.isTypeSupported(x));
   if(!mime)throw error(lang,'Hakuna encoder ya video inayopatikana.','No compatible video encoder is available.');
   const duration=dimensions.duration;
-  const target=Math.min(2_200_000,Math.floor(budget*8/duration*.82));
+  const allowed=Math.floor(budget*8/duration*.78);
+  const sourceRate=Math.max(144000,Math.floor(file.size*8/duration*1.15));
+  const target=Math.floor(Math.min(2_200_000,allowed,sourceRate)*bitrateScale);
   if(target<144000)throw error(lang,'Nafasi iliyobaki haitoshi kwa video hii.','Not enough remaining storage for this video.');
   // Canvas downscales to 720p/1280px, with an audio graph that captures audio without playing it through speakers.
   const canvas=document.createElement('canvas');
-  const ratio=Math.min(1,1280/Math.max(dimensions.width,dimensions.height),720/Math.min(dimensions.width,dimensions.height));
+  const longSide=bitrateScale<1?720:1280,shortSide=bitrateScale<1?480:720;
+  const ratio=Math.min(1,longSide/Math.max(dimensions.width,dimensions.height),shortSide/Math.min(dimensions.width,dimensions.height));
   canvas.width=Math.max(2,Math.floor(dimensions.width*ratio/2)*2);canvas.height=Math.max(2,Math.floor(dimensions.height*ratio/2)*2);
   const ctx=canvas.getContext('2d',{alpha:false});
   const capture=player.captureStream?.bind(player)||player.mozCaptureStream?.bind(player);
@@ -141,7 +155,7 @@ export async function prepareVideo(file,{remaining=MAX_VIDEO_BYTES,lang='sw',onP
    recorder.ondataavailable=e=>{if(e.data.size){bytes+=e.data.size;if(bytes>budget){over=true;player.pause();stop();return}chunks.push(e.data)}};
    recorder.onerror=()=>reject(error(lang,'Kubadili video kumeshindikana.','Video conversion failed.'));
    recorder.onstop=()=>{
-    if(over)return reject(error(lang,'Video iliyobanwa bado ni kubwa kuliko kikomo.','The compressed video still exceeds the upload limit.'));
+    if(over)return reject(sizeError(lang));
     if(!completed)return reject(error(lang,'Conversion imesimama kabla ya mwisho.','Conversion stopped before the end of the video.'));
     resolve(new Blob(chunks,{type:recorder.mimeType||mime}));
    };
@@ -158,7 +172,7 @@ export async function prepareVideo(file,{remaining=MAX_VIDEO_BYTES,lang='sw',onP
   const ext=(recorder.mimeType||mime).startsWith('video/mp4')?'mp4':'webm';
   if(ext==='webm')blob=await repairWebmDuration(blob,duration);
   const result=new File([blob],file.name.replace(/\.[^.]+$/,'')+'.'+ext,{type:'video/'+ext});
-  if(result.size>budget)throw error(lang,'Video iliyobanwa bado ni kubwa kuliko kikomo.','The compressed video still exceeds the upload limit.');
+  if(result.size>budget)throw sizeError(lang);
   const verified=await inspectVideo(result,lang);validateFrame(verified,lang);
   if(await format(result)!==result.type)throw error(lang,'Format iliyotoka haiwezi kusambazwa kwa uhakika. Tumia APK ya Android.','Output format is not supported for reliable distribution. Use the Android APK.');
   if(Math.abs(verified.duration-duration)>Math.max(1.5,duration*.08))throw error(lang,'Video iliyobadilishwa haijakamilika.','The converted video is incomplete.');

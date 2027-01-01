@@ -32,7 +32,7 @@ with sync_playwright() as p:
        const audio=openConversionAudio(), original=MediaRecorder.isTypeSupported;
        try{
         if(window.qaWebm)MediaRecorder.isTypeSupported=type=>type.startsWith('video/webm')&&original.call(MediaRecorder,type);
-        const result=await prepareVideo(file,{remaining:2_000_000,lang:'en',audioContext:audio,forceConversion:true});
+        const result=await prepareVideo(file,{remaining:window.qaBudget,lang:'en',audioContext:audio,forceConversion:true});
         const metadata=await inspectVideo(result,'en');
         const reader=new FileReader();
         const b64=await new Promise((resolve,reject)=>{reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(result)});
@@ -42,17 +42,19 @@ with sync_playwright() as p:
       };
     }""")
     page.locator('#qa-source').set_input_files(str(Path('.tmp/UI-convert.mov').resolve()))
-    for webm in (False,True):
-        page.evaluate('(webm)=>{window.qaResult=null;window.qaWebm=webm}',webm)
+    for webm,budget in ((False,2_000_000),(True,2_000_000),(True,140_000)):
+        if budget==140_000:assert Path('.tmp/UI-convert.mov').stat().st_size>budget
+        page.evaluate('(v)=>{window.qaResult=null;window.qaWebm=v[0];window.qaBudget=v[1]}',[webm,budget])
         page.locator('#qa-convert').click()
         page.wait_for_function('() => window.qaResult!==null',timeout=50000)
         result=page.evaluate('() => window.qaResult')
         assert 'error' not in result,result
-        assert result['size']<=2_000_000
+        assert result['size']<=budget
         assert 2.0<=result['metadata']['duration']<=4.5,result['metadata']
         assert result['metadata']['width']>0 and result['metadata']['height']>0
         if webm:assert result['type']=='video/webm'
-        path=Path('.tmp')/('converted-webm.webm' if webm else 'converted-'+result['name'])
+        path=Path('.tmp')/(f'converted-webm-{budget}.webm' if webm else 'converted-'+result['name'])
         path.write_bytes(base64.b64decode(result.pop('b64')))
         print(result,flush=True);media_check(path)
+        if budget==140_000:print('Oversized source compressed to the smaller test budget',flush=True)
     browser.close()
