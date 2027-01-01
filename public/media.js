@@ -1,5 +1,17 @@
 // Local conversion uses only media the person selects; no third-party upload.
 const message=(lang,sw,en)=>lang==='sw'?sw:en;
+async function browserCanPlay(file){
+ const video=document.createElement('video'),url=URL.createObjectURL(file);
+ try{
+  return await new Promise(resolve=>{
+   let done=false;const finish=value=>{if(done)return;done=true;clearTimeout(timer);resolve(value)};
+   const timer=setTimeout(()=>finish(false),10000);
+   video.muted=true;video.playsInline=true;video.preload='auto';
+   video.onloadeddata=()=>finish(video.videoWidth>0&&Number.isFinite(video.duration)&&video.duration>0);
+   video.onerror=()=>finish(false);video.src=url;video.load();
+  });
+ }finally{video.removeAttribute('src');video.load();URL.revokeObjectURL(url)}
+}
 export async function prepareVideo(file,{remaining=Infinity,lang='sw',onProgress=()=>{}}={}){
  if(!file||!file.size)throw Error(message(lang,'Chagua video kwanza.','Select a video first.'));
  if(remaining<=0)throw Error(message(lang,'Hifadhi ya video imejaa.','Video storage is full.'));
@@ -7,7 +19,10 @@ export async function prepareVideo(file,{remaining=Infinity,lang='sw',onProgress
  const mp4=header.length>12&&String.fromCharCode(...header.slice(4,8))==='ftyp';
  const webm=header.length>4&&header[0]===0x1a&&header[1]===0x45&&header[2]===0xdf&&header[3]===0xa3;
  const isMov=/\.mov$/i.test(file.name)||file.type==='video/quicktime';
- if((mp4||webm)&&!isMov&&file.size<=remaining)return file;
+ if((mp4||webm)&&!isMov&&file.size<=remaining&&await browserCanPlay(file)){
+  const type=mp4?'video/mp4':'video/webm';
+  return file.type===type?file:new File([file],file.name,{type,lastModified:file.lastModified});
+ }
  const player=document.createElement('video'),url=URL.createObjectURL(file);
  let stream,recorder;
  try{

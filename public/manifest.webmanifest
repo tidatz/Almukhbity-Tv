@@ -1,11 +1,11 @@
 {
   "name": "Almukhbity TV",
-  "short_name": "Almukhbity",
+  "short_name": "ALMUKHBITY TV",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#101914",
-  "theme_color": "#101d19",
+  "background_color": "#090a0a",
+  "theme_color": "#090a0a",
   "lang": "sw",
   "description": "Islamic video and learning community.",
   "icons": [
