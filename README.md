@@ -16,6 +16,14 @@ An independent, bilingual Islamic video and learning community. A full-stack Clo
 - Cloudflare D1 (SQLite), Workers static assets and API, a hard-capped D1 preview video store (no R2 subscription); optional private R2 bucket and Cloudflare Stream direct upload and signed iframe playback.
 - Kiswahili and English core UI, mobile navigation, installable PWA shell, private API responses. No fabricated videos or analytics.
 
+## Live pilot
+
+- Website: https://almukhbity-tv.tidatzacademy.workers.dev/
+- Health: https://almukhbity-tv.tidatzacademy.workers.dev/api/health
+- Android pilot APK/AAB: https://github.com/tidatz/Almukhbity-Tv/releases/tag/v0.1.0-pilot.1
+
+Cloudflare deployment and the live API smoke test succeeded: signup, login, D1 media upload, byte-range/full-file retrieval and deletion. Enter the verified HTTPS website URL on first launch if the APK requests a server. This is a free-tier, limited pilot (4 MiB/clip, 64 MiB total media), not certified public-scale production. The owner must register and establish the first super-admin securely.
+
 ## Quick start (local)
 
 Requires Node.js 22+ and npm.
@@ -42,7 +50,7 @@ For a dependency-light development adapter (not production), use `node scripts/l
 
 ## Deploy to Cloudflare
 
-See [DEPLOY.md](DEPLOY.md). The D1 database UUID in `wrangler.jsonc` is deliberately a placeholder for local development. The manually triggered deployment workflow provisions or reuses named Cloudflare resources and injects the real UUID without committing account credentials.
+See [DEPLOY.md](DEPLOY.md). The D1 binding in `wrangler.jsonc` points to the dedicated live database. The manually triggered deployment workflow provisions or reuses named Cloudflare resources and verifies the UUID without committing account credentials. Local migrations still use an isolated local database.
 
 ## Mobile
 
