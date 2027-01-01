@@ -90,7 +90,7 @@ async function route(r,e){
  const url=new URL(r.url),path=url.pathname,method=r.method,parts=path.split('/').filter(Boolean),u=await auth(r,e),uid=u?.id||'';
  csrf(r);
  if(method!=='GET'&&method!=='HEAD')await rate(e,'write:'+(uid||ip(r)),120);
- if(path==='/api/health')return json({ok:true});
+ if(path==='/api/health'){const status=await get(e,'SELECT COUNT(*) n FROM categories WHERE active=1');return json({ok:true,database:status.n>=0,service:'Almukhbity TV'})}
  if(path==='/api/me'&&method==='GET')return json({user:publicUser(u)});
  if(path==='/api/config'&&method==='GET')return json({provider:e.VIDEO_PROVIDER==='stream'?'stream':'r2',maxUploadMb:Number(e.MAX_UPLOAD_MB)||25,streamConfigured:streamConfigured(e),announcement:(await get(e,"SELECT value FROM settings WHERE key='announcement'"))?.value||''});
  if(path==='/api/auth/register'&&method==='POST'){

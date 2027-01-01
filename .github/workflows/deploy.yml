@@ -21,9 +21,12 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
-      - name: Verify deployment configuration
-        run: |
-          node -e "const c=require('fs').readFileSync('wrangler.jsonc','utf8'); if(c.includes('00000000-0000-0000-0000-000000000000')) throw Error('Configure D1 database UUID first')"
-          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID"
+      - name: Provision or reuse D1 and R2
+        run: node scripts/provision-cloudflare.mjs
       - run: npm run db:remote
-      - run: npm run deploy
+      - name: Deploy the Worker
+        run: npm run deploy
+      - name: Verify deployed backend
+        run: |
+          npx wrangler deployments list
+          echo "Open the Worker URL printed by the deploy step, and test /api/health and /api/categories before public launch." >> "$GITHUB_STEP_SUMMARY"

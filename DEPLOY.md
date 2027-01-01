@@ -52,7 +52,7 @@ In Cloudflare Workers settings, attach a domain you own. Confirm HTTPS. Add `/ad
 
 ## 4. Manual GitHub Actions deployment
 
-Configure repository Actions secret `CLOUDFLARE_API_TOKEN`, restricted to the target account's Worker deployment, D1 and required resources. Set `CLOUDFLARE_ACCOUNT_ID` as a repository variable or secret. Update D1 UUID and bucket configuration in Git first. Run the workflow named **Deploy to Cloudflare** manually. It tests, applies migrations and deploys. The workflow is never triggered automatically on pushes to avoid unintended production publication.
+Configure repository Actions secret `CLOUDFLARE_API_TOKEN`, restricted to the target account's Worker deployment, D1 and required resources. Set `CLOUDFLARE_ACCOUNT_ID` as a repository variable or secret. Run the workflow named **Deploy to Cloudflare** manually after securely configuring the token and account ID. It provisions or reuses the named D1 database and R2 bucket, injects the real database UUID into the ephemeral build configuration, tests, applies migrations and deploys. It does not publish credentials or make an R2 bucket public. The token must permit Workers Scripts, D1 and R2 management in the intended account. R2 must already be enabled by the account owner; this workflow does not enable a paid subscription. The workflow is never triggered automatically on pushes to avoid unintended production publication.
 
 ## 5. Production verification
 

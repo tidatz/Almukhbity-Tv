@@ -42,7 +42,7 @@ For a dependency-light development adapter (not production), use `node scripts/l
 
 ## Deploy to Cloudflare
 
-See [DEPLOY.md](DEPLOY.md). The D1 database UUID in `wrangler.jsonc` is deliberately a placeholder until the owner provisions the real Cloudflare D1 database.
+See [DEPLOY.md](DEPLOY.md). The D1 database UUID in `wrangler.jsonc` is deliberately a placeholder for local development. The manually triggered deployment workflow provisions or reuses named Cloudflare resources and injects the real UUID without committing account credentials.
 
 ## Mobile
 
