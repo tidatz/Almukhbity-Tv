@@ -1,4 +1,7 @@
 import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:video_thumbnail/video_thumbnail.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,11 +11,11 @@ import 'package:share_plus/share_plus.dart';
 
 import 'api.dart';
 
-const gold = Color(0xffe4c780),
-    mint = Color(0xffb9da80),
-    bg = Color(0xff080a09),
-    panel = Color(0xff151a17),
-    muted = Color(0xffa4aea7);
+const gold = Color(0xffe6c578),
+    mint = Color(0xffe6c578),
+    bg = Color(0xff090a0a),
+    panel = Color(0xff181b1a),
+    muted = Color(0xffa1a7a4);
 final api = Api();
 final routeObserver = RouteObserver<PageRoute<dynamic>>();
 void main() {
@@ -75,7 +78,7 @@ Widget personAvatar(Data? data, double radius) {
         : null,
     onForegroundImageError: allowed ? (_, __) {} : null,
     child: Text(
-      name.isEmpty ? 'A' : name[0].toUpperCase(),
+      name.isEmpty ? '?' : name[0].toUpperCase(),
       style: TextStyle(
         color: mint,
         fontWeight: FontWeight.w800,
@@ -318,7 +321,15 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int index = 0, revision = 0;
+  bool publishing = false;
   Future<void> select(int value) async {
+    if (publishing && value != index) {
+      toast(
+        context,
+        txt('Subiri uchapishaji ukamilike.', 'Wait for publishing to finish.'),
+      );
+      return;
+    }
     if (value == 2 && !await mustLogin(context)) return;
     if (mounted) setState(() => index = value);
   }
@@ -343,8 +354,12 @@ class _HomeShellState extends State<HomeShell> {
         onExplore: explore,
       ),
       UploadPage(
+        onBusy: (value) {
+          if (mounted) setState(() => publishing = value);
+        },
         onDone: () {
           setState(() {
+            publishing = false;
             index = 0;
             revision++;
           });
@@ -371,11 +386,11 @@ class AlmNavigation extends StatelessWidget {
   @override
   Widget build(BuildContext c) {
     final icons = [
-      Icons.home_rounded,
-      Icons.group_outlined,
+      selected == 0 ? Icons.home_rounded : Icons.home_outlined,
+      selected == 1 ? Icons.people_alt_rounded : Icons.people_outline_rounded,
       Icons.add_rounded,
-      Icons.chat_bubble_outline_rounded,
-      Icons.person_outline_rounded,
+      selected == 3 ? Icons.forum_rounded : Icons.forum_outlined,
+      selected == 4 ? Icons.person_rounded : Icons.person_outline_rounded,
     ];
     final labels = [
       txt('Nyumbani', 'Home'),
@@ -392,7 +407,7 @@ class AlmNavigation extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 64,
+          height: 62,
           child: Row(
             children: [
               for (int i = 0; i < 5; i++)
@@ -407,20 +422,21 @@ class AlmNavigation extends StatelessWidget {
                         children: [
                           if (i == 2)
                             Container(
-                              width: 54,
-                              height: 35,
+                              width: 48,
+                              height: 36,
                               decoration: BoxDecoration(
                                 color: mint,
-                                borderRadius: BorderRadius.circular(13),
-                                border: Border.all(color: gold, width: 1.2),
+                                borderRadius: BorderRadius.circular(12),
                               ),
                               child: Icon(icons[i], size: 29, color: bg),
                             )
                           else
                             Icon(
                               icons[i],
-                              color: selected == i ? mint : Colors.white70,
-                              size: 28,
+                              color: selected == i
+                                  ? Colors.white
+                                  : Colors.white60,
+                              size: 27,
                             ),
                           const SizedBox(height: 5),
                           Text(
@@ -579,7 +595,7 @@ class _FeedPageState extends State<FeedPage> {
             key: ValueKey(items[i]['id']),
             video: items[i],
             active: i == active,
-            topInset: 60,
+            topInset: 91,
             onDismiss: () {
               load();
             },
@@ -590,37 +606,54 @@ class _FeedPageState extends State<FeedPage> {
         left: 0,
         right: 0,
         child: Container(
-          height: 57,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: const BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [Color(0xc9000000), Colors.transparent],
+              colors: [
+                Color(0xd8000000),
+                Color(0x55000000),
+                Colors.transparent,
+              ],
             ),
           ),
-          child: Row(
+          padding: const EdgeInsets.fromLTRB(16, 4, 9, 0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Semantics(
-                label: 'Almukhbity TV',
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: Image.asset('assets/icon.png', width: 32, height: 32),
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: brandLockup(width: 170),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: txt('Tafuta', 'Search'),
+                    onPressed: widget.onExplore,
+                    icon: const Icon(
+                      Icons.search_rounded,
+                      color: Colors.white,
+                      size: 27,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    for (final tab in [
-                      {'id': 'following', 'label': txt('Nafuata', 'Following')},
-                      {'id': 'for_you', 'label': txt('Kwako', 'For you')},
-                      {'id': 'trending', 'label': txt('Maarufu', 'Trending')},
-                      if (widget.initialMode == 'friends')
-                        {'id': 'friends', 'label': txt('Marafiki', 'Friends')},
-                    ])
-                      Flexible(
+              Row(
+                mainAxisAlignment: MainAxisAlignment.start,
+                children: [
+                  for (final tab in [
+                    {'id': 'for_you', 'label': txt('Kwako', 'For you')},
+                    {'id': 'following', 'label': txt('Nafuata', 'Following')},
+                    {'id': 'trending', 'label': txt('Maarufu', 'Trending')},
+                    if (widget.initialMode == 'friends')
+                      {'id': 'friends', 'label': txt('Marafiki', 'Friends')},
+                  ])
+                    Flexible(
+                      child: Semantics(
+                        selected: mode == tab['id'],
+                        button: true,
                         child: InkWell(
                           onTap: () {
                             if (mode != tab['id']) {
@@ -629,10 +662,7 @@ class _FeedPageState extends State<FeedPage> {
                             }
                           },
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 4,
-                              vertical: 10,
-                            ),
+                            padding: const EdgeInsets.fromLTRB(9, 7, 9, 9),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -652,11 +682,11 @@ class _FeedPageState extends State<FeedPage> {
                                 ),
                                 const SizedBox(height: 6),
                                 AnimatedContainer(
-                                  duration: const Duration(milliseconds: 180),
-                                  height: 3,
-                                  width: mode == tab['id'] ? 25 : 0,
+                                  duration: const Duration(milliseconds: 160),
+                                  height: 2.5,
+                                  width: mode == tab['id'] ? 24 : 0,
                                   decoration: BoxDecoration(
-                                    color: mint,
+                                    color: gold,
                                     borderRadius: BorderRadius.circular(3),
                                   ),
                                 ),
@@ -665,17 +695,8 @@ class _FeedPageState extends State<FeedPage> {
                           ),
                         ),
                       ),
-                  ],
-                ),
-              ),
-              IconButton(
-                tooltip: txt('Tafuta', 'Search'),
-                onPressed: widget.onExplore,
-                icon: const Icon(
-                  Icons.search_rounded,
-                  color: Colors.white,
-                  size: 27,
-                ),
+                    ),
+                ],
               ),
             ],
           ),
@@ -699,22 +720,15 @@ class FeedWelcome extends StatelessWidget {
   Widget build(BuildContext c) => Stack(
     fit: StackFit.expand,
     children: [
-      const DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: RadialGradient(
-            center: Alignment(.35, -.35),
-            radius: 1.1,
-            colors: [Color(0xff1c3327), Color(0xff080e0a), Colors.black],
-            stops: [0, .52, 1],
+      const ColoredBox(color: Colors.black),
+      Center(
+        child: Transform.translate(
+          offset: const Offset(0, -60),
+          child: Icon(
+            Icons.play_circle_outline_rounded,
+            size: 88,
+            color: Colors.white24,
           ),
-        ),
-      ),
-      Align(
-        alignment: const Alignment(.65, -.3),
-        child: Icon(
-          Icons.play_circle_outline_rounded,
-          size: 155,
-          color: mint.withOpacity(.12),
         ),
       ),
       Align(
@@ -730,7 +744,7 @@ class FeedWelcome extends StatelessWidget {
                 Text(
                   following
                       ? txt('Marafiki wako', 'Your community')
-                      : txt('Karibu ALMUKHBITY TV', 'Welcome to ALMUKHBITY TV'),
+                      : 'ALMUKHBITY TV',
                   style: const TextStyle(
                     color: mint,
                     fontWeight: FontWeight.w700,
@@ -743,9 +757,9 @@ class FeedWelcome extends StatelessWidget {
                       ? txt('Fuata creators.', 'Follow creators.')
                       : txt('Video za Kiislamu.', 'Islamic videos.'),
                   style: const TextStyle(
-                    fontSize: 37,
-                    height: 1.07,
-                    letterSpacing: -1.6,
+                    fontSize: 29,
+                    height: 1.12,
+                    letterSpacing: -.75,
                     fontWeight: FontWeight.w900,
                   ),
                 ),
@@ -1285,7 +1299,7 @@ class _VideoPanelState extends State<VideoPanel>
                 activeColor: gold,
               ),
               rail(
-                Icons.reply_rounded,
+                Icons.send_rounded,
                 txt('Shiriki', 'Share'),
                 () => Share.share('${api.base}/watch/${v['id']}'),
               ),
@@ -1734,6 +1748,49 @@ Widget videoTile(BuildContext c, Data v) => Card(
   ),
 );
 
+final _coverCache = <String, Future<Uint8List?>>{};
+Future<void> _coverQueue = Future.value();
+Future<Uint8List?> clipCover(Data video) {
+  final id = str(video['id']);
+  if (video['provider'] != 'r2' ||
+      video['status'] != 'published' ||
+      id.isEmpty ||
+      api.base.isEmpty)
+    return Future.value(null);
+  final key = '${api.base}/$id';
+  if (_coverCache.length >= 72 && !_coverCache.containsKey(key))
+    _coverCache.remove(_coverCache.keys.first);
+  return _coverCache.putIfAbsent(key, () {
+    final task = _coverQueue.then((_) async {
+      try {
+        return await VideoThumbnail.thumbnailData(
+          video: api.uri('/api/media/${Uri.encodeComponent(id)}').toString(),
+          imageFormat: ImageFormat.JPEG,
+          maxWidth: 260,
+          timeMs: 150,
+          quality: 70,
+        ).timeout(const Duration(seconds: 12));
+      } catch (_) {
+        return null;
+      }
+    });
+    _coverQueue = task.then<void>((_) {});
+    return task;
+  });
+}
+
+class ClipCover extends StatelessWidget {
+  final Data video;
+  const ClipCover({required this.video, super.key});
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Uint8List?>(
+    future: clipCover(video),
+    builder: (c, s) => s.data == null
+        ? const SizedBox.expand()
+        : Image.memory(s.data!, fit: BoxFit.cover, gaplessPlayback: true),
+  );
+}
+
 Widget clipGrid(
   BuildContext c,
   List<Data> videos, {
@@ -1782,15 +1839,20 @@ Widget clipGrid(
                 ),
               ),
             ),
-            Center(
-              child: Icon(
-                published
-                    ? Icons.play_circle_outline_rounded
-                    : Icons.hourglass_top_rounded,
-                size: 29,
-                color: mint,
+            if (published) ClipCover(video: v),
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.center,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.transparent, Color(0xb9000000)],
+                ),
               ),
             ),
+            if (!published)
+              const Center(
+                child: Icon(Icons.hourglass_top_rounded, color: gold, size: 29),
+              ),
             Positioned(
               left: 6,
               right: 6,
@@ -1839,7 +1901,8 @@ Widget clipGrid(
 
 class UploadPage extends StatefulWidget {
   final VoidCallback onDone;
-  const UploadPage({required this.onDone, super.key});
+  final ValueChanged<bool>? onBusy;
+  const UploadPage({required this.onDone, this.onBusy, super.key});
   @override
   State<UploadPage> createState() => _UploadState();
 }
@@ -1853,7 +1916,7 @@ class _UploadState extends State<UploadPage> {
   String? category;
   bool comments = true, busy = false;
   double progress = 0;
-  String stage = '', previewError = '';
+  String stage = '', previewError = '', uploadError = '';
   VideoPlayerController? preview;
   int selectedGeneration = 0;
   @override
@@ -1892,6 +1955,7 @@ class _UploadState extends State<UploadPage> {
         previewError = '';
         progress = 0;
         stage = '';
+        uploadError = '';
       });
       final controller = VideoPlayerController.file(File(selected.path));
       try {
@@ -1921,7 +1985,9 @@ class _UploadState extends State<UploadPage> {
     setState(
       () => {busy = true, progress = 0, stage = txt('Inaandaa…', 'Preparing…')},
     );
-    await protect(context, () async {
+    widget.onBusy?.call(true);
+    setState(() => uploadError = '');
+    try {
       await api.upload(
         file!,
         {
@@ -1941,11 +2007,19 @@ class _UploadState extends State<UploadPage> {
         },
       );
       if (mounted) {
-        toast(context, txt('Video imepokelewa', 'Video received'));
+        toast(context, txt('Video imechapishwa', 'Video published'));
+        widget.onBusy?.call(false);
         widget.onDone();
       }
-    });
-    if (mounted) setState(() => busy = false);
+    } catch (e) {
+      if (mounted)
+        setState(() => uploadError = str(e).replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) {
+        setState(() => busy = false);
+        widget.onBusy?.call(false);
+      }
+    }
   }
 
   @override
@@ -1964,21 +2038,32 @@ class _UploadState extends State<UploadPage> {
                 padding: const EdgeInsets.fromLTRB(18, 18, 18, 26),
                 children: [
                   Text(
-                    txt('Unda video', 'Create a video'),
+                    file == null
+                        ? txt('Unda video', 'Create a video')
+                        : txt('Hakiki video', 'Review video'),
                     style: const TextStyle(
                       fontSize: 30,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
+                  if (file == null)
+                    Text(
+                      txt(
+                        'Chagua video kutoka kwenye kifaa au fungua kamera.',
+                        'Choose a video from your device or open the camera.',
+                      ),
+                      style: const TextStyle(color: muted),
+                    ),
+                  const SizedBox(height: 12),
                   if (file == null)
                     Container(
                       padding: const EdgeInsets.symmetric(
-                        vertical: 35,
+                        vertical: 46,
                         horizontal: 18,
                       ),
                       decoration: BoxDecoration(
-                        color: const Color(0xff111713),
+                        color: const Color(0xff101312),
                         borderRadius: BorderRadius.circular(24),
                         border: Border.all(color: const Color(0xff39483b)),
                       ),
@@ -2032,7 +2117,7 @@ class _UploadState extends State<UploadPage> {
                       ClipRRect(
                         borderRadius: BorderRadius.circular(20),
                         child: Container(
-                          height: MediaQuery.sizeOf(c).height * .39,
+                          height: MediaQuery.sizeOf(c).height * .46,
                           color: Colors.black,
                           child: Stack(
                             alignment: Alignment.center,
@@ -2179,6 +2264,20 @@ class _UploadState extends State<UploadPage> {
                       ],
                     ),
                   const SizedBox(height: 16),
+                  if (uploadError.isNotEmpty) ...[
+                    Text(
+                      uploadError,
+                      style: const TextStyle(color: Color(0xffff8982)),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      txt(
+                        'Video yako haijaondolewa. Bonyeza Chapisha kujaribu tena.',
+                        'Your video is still selected. Tap Publish to retry.',
+                      ),
+                      style: const TextStyle(color: muted),
+                    ),
+                  ],
                   if (busy) ...[
                     Text(
                       '$stage ${(progress * 100).round()}%',
@@ -2759,15 +2858,7 @@ class _ProfileState extends State<ProfilePage> {
             const SizedBox(height: 40),
             Center(child: brandLockup(width: 245)),
             const SizedBox(height: 20),
-            const Text(
-              'Almukhbity TV',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.bold,
-                color: gold,
-              ),
-            ),
+
             const SizedBox(height: 14),
             FilledButton(
               onPressed: () async {

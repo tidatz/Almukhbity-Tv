@@ -14,7 +14,7 @@ on:
         description: New pilot release tag
         required: true
         type: string
-        default: 'v0.1.4-pilot.5'
+        default: 'v0.1.5-pilot.6'
 permissions:
   actions: read
   contents: write
@@ -24,13 +24,13 @@ concurrency:
 jobs:
   pilot:
     # Automatic publishing is limited to this specific trusted main-branch pilot build.
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && startsWith(github.event.workflow_run.head_commit.message, 'Almukhbity v1.1.1:'))
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && startsWith(github.event.workflow_run.head_commit.message, 'Almukhbity v1.2.0:'))
     runs-on: ubuntu-latest
     env:
       LIVE_URL: https://almukhbity-tv.tidatzacademy.workers.dev
       GH_TOKEN: ${{ github.token }}
       ANDROID_RUN_ID: ${{ inputs.android_run_id || github.event.workflow_run.id }}
-      RELEASE_TAG: ${{ inputs.release_tag || 'v0.1.4-pilot.5' }}
+      RELEASE_TAG: ${{ inputs.release_tag || 'v0.1.5-pilot.6' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
