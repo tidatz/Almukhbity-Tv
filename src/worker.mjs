@@ -33,13 +33,16 @@ async function password(p,salt=random()){
  return salt+':'+hex(bits)
 }
 const equal=(a,b)=>{let diff=a.length^b.length;for(let i=0;i<Math.max(a.length,b.length);i++)diff|=(a.charCodeAt(i)||0)^(b.charCodeAt(i)||0);return diff===0};
+const nativeRequest=r=>r.headers.get('x-almukhbity-client')==='native'&&!r.headers.get('origin')&&!r.headers.get('cookie');
+const bearer=r=>r.headers.get('authorization')?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+const sessionToken=r=>nativeRequest(r)?bearer(r):r.headers.get('cookie')?.match(/(?:^|;\s*)alm_session=([a-f0-9]{64})(?:;|$)/)?.[1];
 async function auth(r,e){
- const token=r.headers.get('cookie')?.match(/(?:^|;\s*)alm_session=([a-f0-9]{64})(?:;|$)/)?.[1];if(!token)return null;
+ const token=sessionToken(r);if(!token)return null;
  const u=await get(e,'SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.status=\'active\'',await hash(token),now());return u||null;
 }
-async function session(r,e,u){const token=random();await run(e,'INSERT INTO sessions VALUES(?,?,?)',await hash(token),u.id,now()+30*DAY);return json({user:publicUser(u)},200,{'Set-Cookie':cookie(r,token,30*DAY)})}
+async function session(r,e,u){const token=random();await run(e,'INSERT INTO sessions VALUES(?,?,?)',await hash(token),u.id,now()+30*DAY);return nativeRequest(r)?json({user:publicUser(u),token}):json({user:publicUser(u)},200,{'Set-Cookie':cookie(r,token,30*DAY)})}
 async function rate(e,key,max=60,seconds=60){const k=await hash(key+':'+seconds);const row=await get(e,'INSERT INTO rate_limits(key,window,hits) VALUES(?,?,1) ON CONFLICT(key,window) DO UPDATE SET hits=hits+1 RETURNING hits',k,Math.floor(now()/seconds)*seconds);if(row.hits>max)fail(429,'Too many requests. Please try again later')}
-function csrf(r){if(['GET','HEAD','OPTIONS'].includes(r.method))return;const origin=r.headers.get('origin');if(origin!==new URL(r.url).origin)fail(403,'Invalid request origin')}
+function csrf(r){if(['GET','HEAD','OPTIONS'].includes(r.method)||nativeRequest(r))return;const origin=r.headers.get('origin');if(origin!==new URL(r.url).origin)fail(403,'Invalid request origin')}
 const ip=r=>r.headers.get('CF-Connecting-IP')||'local';
 const audit=(e,u,action,kind,target,reason)=>db(e,'INSERT INTO audit(id,actor_id,action,target_type,target_id,reason) VALUES(?,?,?,?,?,?)',id(),u.id,action,kind,target,reason);
 const notify=(e,user,actor,type,target,message=null)=>db(e,'INSERT INTO notifications(id,user_id,actor_id,type,target_id,message) VALUES(?,?,?,?,?,?)',id(),user,actor,type,target,message);
@@ -70,7 +73,7 @@ function mediaMime(bytes){
  return null;
 }
 async function media(r,e,u,vid){const v=await video(e,vid,u,isStaff(u,...moderators));if(!['published','hidden','removed'].includes(v.status)||!v.provider_id)fail(404,'Video unavailable');if(v.provider==='stream'){
- const t=await streamCall(e,'/'+encodeURIComponent(v.provider_id)+'/token',{method:'POST',body:JSON.stringify({exp:now()+300})});return json({provider:'stream',url:'https://'+e.CF_STREAM_HOST+'/'+t.token+'/iframe?autoplay=true&muted=true&loop=true'});
+ const t=await streamCall(e,'/'+encodeURIComponent(v.provider_id)+'/token',{method:'POST',body:JSON.stringify({exp:now()+900})});return json({provider:'stream',url:'https://'+e.CF_STREAM_HOST+'/'+t.token+'/iframe?autoplay=true&muted=true&loop=true',hls:'https://'+e.CF_STREAM_HOST+'/'+t.token+'/manifest/video.m3u8'});
  }
  return json({provider:'r2',url:'/api/media/'+v.id})
 }
@@ -102,7 +105,7 @@ async function route(r,e){
  await rate(e,'login:'+ip(r),12,60);const b=await body(r),email=required(b.email,254).toLowerCase(),p=b.password;if(typeof p!=='string'||p.length>128)fail(400,'Invalid credentials');
  const user=await get(e,'SELECT * FROM users WHERE email=?',email);const stored=user?.password_hash||'0'.repeat(64)+':'+'0'.repeat(64);const calculated=await password(p,stored.split(':')[0]);if(!user||!equal(stored,calculated)||user.status!=='active')fail(401,'Invalid credentials or unavailable account');return session(r,e,user)
  }
- if(path==='/api/auth/logout'&&method==='POST'){const tok=r.headers.get('cookie')?.match(/(?:^|;\s*)alm_session=([a-f0-9]{64})/)?.[1];if(tok)await run(e,'DELETE FROM sessions WHERE token_hash=?',await hash(tok));return json({ok:true},200,{'Set-Cookie':cookie(r,'',0)})}
+ if(path==='/api/auth/logout'&&method==='POST'){const tok=sessionToken(r);if(tok)await run(e,'DELETE FROM sessions WHERE token_hash=?',await hash(tok));return json({ok:true},200,{'Set-Cookie':cookie(r,'',0)})}
  if(path==='/api/me'&&method==='PATCH'){need(u);const b=await body(r);await run(e,'UPDATE users SET name=?,bio=?,language=? WHERE id=?',required(b.name,80),safe(b.bio,300),validLanguage(b.language),uid);return json({user:publicUser(await get(e,'SELECT * FROM users WHERE id=?',uid))})}
  if(path==='/api/me'&&method==='DELETE'){
  need(u);if(u.role==='super_admin')fail(403,'Transfer super admin responsibility first');const b=await body(r);if(typeof b.password!=='string'||b.password.length>128||!equal(u.password_hash,await password(b.password,u.password_hash.split(':')[0])))fail(403,'Invalid password');
@@ -113,6 +116,7 @@ async function route(r,e){
  if(path==='/api/feed'&&method==='GET'){
  const mode=url.searchParams.get('mode')||'for_you',category=safe(url.searchParams.get('category'),60),q=safe(url.searchParams.get('q'),100),creator=safe(url.searchParams.get('creator'),64),limit=10,offset=Math.max(0,Math.min(10000,Number.parseInt(url.searchParams.get('offset')||'0')||0));
  let where=visible+' AND '+blocked,args=[uid,uid,uid,uid,uid];
+ if(mode==='for_you'&&uid){where+=' AND NOT EXISTS(SELECT 1 FROM feed_dismissals fd WHERE fd.user_id=? AND fd.video_id=v.id)';args.push(uid)}
  if(mode==='following'){where+=' AND EXISTS(SELECT 1 FROM follows WHERE follower_id=? AND followed_id=v.creator_id)';args.push(uid)}
  if(mode==='saved'){need(u);where+=' AND EXISTS(SELECT 1 FROM bookmarks WHERE user_id=? AND video_id=v.id)';args.push(uid)}
  if(mode==='mine'){need(u);where='v.creator_id=?';args=[uid,uid,uid,uid]}
@@ -137,6 +141,7 @@ async function route(r,e){
  const vid=parts[2],action=parts[3];
  if(!action&&method==='GET'){await interactVideo(e,vid,u);return json({video:await get(e,'SELECT '+videoCols+videoJoin+'WHERE v.id=?',uid,uid,uid,vid)})}
  if(action==='play'&&method==='GET')return media(r,e,u,vid);
+ if(action==='not-interested'&&method==='PUT'){need(u);await interactVideo(e,vid,u);await run(e,'INSERT OR IGNORE INTO feed_dismissals(user_id,video_id) VALUES(?,?)',uid,vid);return json({ok:true})}
  if(action==='upload'&&method==='PUT'){
  need(u);const v=await video(e,vid,u);if(v.creator_id!==uid||v.provider!=='r2'||v.status!=='processing')fail(403,'Upload not permitted');
  const max=Math.min(80,Number(e.MAX_UPLOAD_MB)||25)*1024*1024;if(Number(r.headers.get('content-length'))>max)fail(413,'File too large');
@@ -165,6 +170,23 @@ async function route(r,e){
  if(path==='/api/reports'&&method==='POST'){need(u);await rate(e,'report:'+uid,20,3600);const b=await body(r),kind=b.type,target=required(b.target,64);if(!['video','user','comment'].includes(kind))fail(400,'Invalid report type');const table={video:'videos',user:'users',comment:'comments'}[kind];if(!await get(e,'SELECT 1 FROM '+table+' WHERE id=?',target))fail(404,'Target not found');await run(e,'INSERT OR IGNORE INTO reports(id,reporter_id,target_type,target_id,reason,details) VALUES(?,?,?,?,?,?)',id(),uid,kind,target,required(b.reason,100),safe(b.details,2000));return json({ok:true},201)}
  if(path==='/api/notifications'&&method==='GET'){need(u);return json({items:await all(e,'SELECT n.*,u.name actor FROM notifications n LEFT JOIN users u ON u.id=n.actor_id WHERE n.user_id=? ORDER BY n.created_at DESC LIMIT 100',uid)})}
  if(path==='/api/notifications/read'&&method==='POST'){need(u);await run(e,'UPDATE notifications SET read_at=unixepoch() WHERE user_id=? AND read_at IS NULL',uid);return json({ok:true})}
+ if(path==='/api/creator/analytics'&&method==='GET'){
+ need(u);const items=await all(e,`SELECT v.id,v.title,v.status,v.published_at,(SELECT COUNT(*) FROM views WHERE video_id=v.id) views,(SELECT COALESCE(SUM(watched_seconds),0) FROM views WHERE video_id=v.id) watch_seconds,(SELECT COUNT(*) FROM likes WHERE video_id=v.id) likes,(SELECT COUNT(*) FROM comments WHERE video_id=v.id AND hidden=0) comments FROM videos v WHERE v.creator_id=? ORDER BY v.created_at DESC LIMIT 100`,uid);
+ const totals=await get(e,`SELECT (SELECT COUNT(*) FROM videos WHERE creator_id=?) videos,(SELECT COUNT(*) FROM follows WHERE followed_id=?) followers,(SELECT COUNT(*) FROM views w JOIN videos v ON v.id=w.video_id WHERE v.creator_id=?) views,(SELECT COALESCE(SUM(w.watched_seconds),0) FROM views w JOIN videos v ON v.id=w.video_id WHERE v.creator_id=?) watch_seconds,(SELECT COUNT(*) FROM likes l JOIN videos v ON v.id=l.video_id WHERE v.creator_id=?) likes`,uid,uid,uid,uid,uid);return json({totals,items})
+ }
+ if(path==='/api/messages'&&method==='GET'){
+ need(u);return json({items:await all(e,`WITH peers AS (SELECT recipient_id peer FROM direct_messages WHERE sender_id=? UNION SELECT sender_id peer FROM direct_messages WHERE recipient_id=?) SELECT u.id,u.name,u.username,(SELECT body FROM direct_messages m WHERE (m.sender_id=? AND m.recipient_id=u.id) OR (m.sender_id=u.id AND m.recipient_id=?) ORDER BY m.created_at DESC,m.id DESC LIMIT 1) last_message,(SELECT MAX(created_at) FROM direct_messages m WHERE (m.sender_id=? AND m.recipient_id=u.id) OR (m.sender_id=u.id AND m.recipient_id=?)) updated_at,(SELECT COUNT(*) FROM direct_messages m WHERE m.sender_id=u.id AND m.recipient_id=? AND m.read_at IS NULL) unread FROM peers p JOIN users u ON u.id=p.peer WHERE u.status='active' AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.blocker_id=? AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=?)) ORDER BY updated_at DESC LIMIT 100`,uid,uid,uid,uid,uid,uid,uid,uid,uid)})
+ }
+ if(parts[1]==='messages'&&parts[2]&&parts[2]!=='report'){
+ need(u);const peer=parts[2];if(peer===uid||!await get(e,"SELECT 1 FROM users WHERE id=? AND status='active'",peer))fail(404,'User not found');
+ if(await get(e,'SELECT 1 FROM blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?)',uid,peer,peer,uid))fail(403,'Messaging unavailable');
+ if(method==='GET'){const items=await all(e,'SELECT id,sender_id,recipient_id,body,created_at,read_at FROM direct_messages WHERE (sender_id=? AND recipient_id=?) OR (sender_id=? AND recipient_id=?) ORDER BY created_at DESC,id DESC LIMIT 100',uid,peer,peer,uid);return json({items:items.reverse()})}
+ if(method==='POST'){await rate(e,'dm:'+uid,25,60);if(!await get(e,'SELECT 1 FROM follows f JOIN follows g ON f.follower_id=g.followed_id AND f.followed_id=g.follower_id WHERE f.follower_id=? AND f.followed_id=?',uid,peer))fail(403,'Messages require mutual following');const b=await body(r),mid=id();await run(e,'INSERT INTO direct_messages(id,sender_id,recipient_id,body) VALUES(?,?,?,?)',mid,uid,peer,required(b.body,2000));return json({id:mid},201)}
+ if(method==='PATCH'){await run(e,'UPDATE direct_messages SET read_at=unixepoch() WHERE sender_id=? AND recipient_id=? AND read_at IS NULL',peer,uid);return json({ok:true})}
+ }
+ if(path==='/api/messages/report'&&method==='POST'){
+ need(u);await rate(e,'dm-report:'+uid,10,3600);const b=await body(r),mid=required(b.id,64);if(!await get(e,'SELECT 1 FROM direct_messages WHERE id=? AND recipient_id=?',mid,uid))fail(404,'Message not found');await run(e,'INSERT OR IGNORE INTO message_reports(id,reporter_id,message_id,reason) VALUES(?,?,?,?)',id(),uid,mid,required(b.reason,1000));return json({ok:true},201)
+ }
  if(path==='/api/verification'&&method==='POST'){need(u);const b=await body(r);if(u.verified||await get(e,"SELECT 1 FROM verification_requests WHERE user_id=? AND status='open'",uid))fail(409,'Already verified or pending');await run(e,'INSERT INTO verification_requests(id,user_id,details) VALUES(?,?,?)',id(),uid,required(b.details,2000));return json({ok:true},201)}
  if(parts[1]==='admin')return admin(r,e,u,parts.slice(2),url);
  fail(404,'Not found')
@@ -203,6 +225,8 @@ async function admin(r,e,u,parts,url){
  if(section==='appeals'&&target&&method==='PATCH'){permit(u,...moderators);const b=await body(r),a=await get(e,"SELECT * FROM appeals WHERE id=? AND status='open'",target);if(!a)fail(404,'Appeal not found');if(!['accepted','rejected'].includes(b.status))fail(400,'Invalid decision');const reason=required(b.reason,1000);const stmts=[db(e,'UPDATE appeals SET status=?,decision=? WHERE id=?',b.status,reason,target),audit(e,u,b.status,'appeal',target,reason),notify(e,a.user_id,u.id,'appeal',a.video_id,b.status+': '+reason)];if(b.status==='accepted')stmts.push(db(e,"UPDATE videos SET status='published',review='approved' WHERE id=? AND status IN ('hidden','removed') AND provider_id IS NOT NULL",a.video_id));await batch(e,stmts);return json({ok:true})}
  if(section==='verifications'&&method==='GET'){permit(u,...admins);return json({items:await all(e,'SELECT v.*,u.username FROM verification_requests v JOIN users u ON u.id=v.user_id ORDER BY (v.status=\'open\') DESC,v.created_at DESC LIMIT 51 OFFSET ?',offset)})}
  if(section==='verifications'&&target&&method==='PATCH'){permit(u,...admins);const b=await body(r),v=await get(e,"SELECT * FROM verification_requests WHERE id=? AND status='open'",target);if(!v)fail(404,'Request not found');if(!['approved','rejected'].includes(b.status))fail(400,'Invalid status');const reason=required(b.reason,1000),stmts=[db(e,'UPDATE verification_requests SET status=? WHERE id=?',b.status,target),audit(e,u,b.status,'verification',target,reason),notify(e,v.user_id,u.id,'verification',null,b.status+': '+reason)];if(b.status==='approved')stmts.push(db(e,'UPDATE users SET verified=1 WHERE id=?',v.user_id));await batch(e,stmts);return json({ok:true})}
+ if(section==='message-reports'&&method==='GET'){permit(u,...moderators);return json({items:await all(e,'SELECT r.id,r.reason,r.status,r.created_at,m.body,m.sender_id,u.username sender,r.reporter_id FROM message_reports r JOIN direct_messages m ON m.id=r.message_id JOIN users u ON u.id=m.sender_id ORDER BY (r.status=\'open\') DESC,r.created_at DESC LIMIT 51 OFFSET ?',offset)})}
+ if(section==='message-reports'&&target&&method==='PATCH'){permit(u,...moderators);const b=await body(r);if(!['resolved','dismissed'].includes(b.status))fail(400,'Invalid status');if(!await get(e,'SELECT 1 FROM message_reports WHERE id=?',target))fail(404,'Report not found');await batch(e,[db(e,'UPDATE message_reports SET status=? WHERE id=?',b.status,target),audit(e,u,b.status,'message_report',target,required(b.reason,1000))]);return json({ok:true})}
  if(section==='audit'&&method==='GET'){permit(u,...admins);return json({items:await all(e,'SELECT a.*,u.username actor FROM audit a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.created_at DESC LIMIT 51 OFFSET ?',offset)})}
  if(section==='settings'&&method==='GET'){permit(u,...admins);return json({items:await all(e,'SELECT * FROM settings ORDER BY key')})}
  if(section==='settings'&&method==='POST'){permit(u,...admins);const b=await body(r),key=b.key,value=key==='uploads_enabled'?(b.value===true||b.value==='true'?'true':'false'):safe(b.value,500);if(!['uploads_enabled','announcement'].includes(key))fail(400,'Invalid setting');await batch(e,[db(e,'UPDATE settings SET value=? WHERE key=?',value,key),audit(e,u,'update','setting',key,'Setting changed')]);return json({ok:true})}

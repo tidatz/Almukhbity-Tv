@@ -6,6 +6,8 @@ An independent, bilingual Islamic video and learning community. A full-stack Clo
 
 ## What is implemented
 
+- Native Flutter client source for Android and iOS; video playback, native picker/camera capture, OS sharing, secure sessions, and server setup.
+- Mutual-follow direct messages, reporting of received messages, admin message report queue, private creator analytics, and feed dismissal.
 - Responsive short-video feed, vertical scroll, autoplay/pause for R2 video, For You, Following, Trending and Latest.
 - Real accounts, sessions, profiles, searchable creators, categories and videos; likes, bookmarks, comments/replies, follows, blocking and sharing.
 - Creator uploads with progress, titles/descriptions/tags, language/category, comment preferences; creator video management, status and appeals.
@@ -44,10 +46,11 @@ See [DEPLOY.md](DEPLOY.md). The D1 database UUID in `wrangler.jsonc` is delibera
 
 ## Mobile
 
-The same app is a responsive installable PWA on Android and iPhone. Install from the browser after HTTPS deployment. This repository **does not include tested native APK/AAB or IPA binaries**. Browser installation behavior depends on OS/browser. App Store and Play Store release requires separate native packaging, signing and policy checks.
+The repository includes a dedicated Flutter native client in `mobile/` in addition to the installable web PWA. It uses bearer sessions stored by the mobile secure-storage plugin and the same backend. See [MOBILE.md](MOBILE.md) for Android APK/AAB builds, iOS compilation, signing and first-time server configuration. Test-signed APK/AAB artifacts do not certify Play Store readiness; a signed IPA requires Apple credentials.
 
 ## Project layout
 
+- `mobile/`: Flutter native client source and a unit test
 - `public/`: responsive bilingual PWA, service worker and assets
 - `src/worker.mjs`: Worker API, authentication, media endpoints, social and moderation logic
 - `migrations/`: database migration
@@ -57,6 +60,6 @@ The same app is a responsive installable PWA on Android and iPhone. Install from
 
 ## Release limits
 
-Do not claim TikTok-scale or complete feature parity. Ranking is transparent and rule-based, not a large ML model. R2 mode accepts MP4/WebM with a basic file-header check and offers original-file playback, not transcoding/adaptive quality. The Stream provider requires a paid/enabled account and its real integration must be exercised. The current Stream iframe does not record player-specific video analytics. PWA core copy is bilingual; several admin operations, server errors and technical status labels are English. Email verification and recovery, OAuth, robust spam/abuse detection, advanced recommendation, push notifications, live streaming, DMs, dedicated structured lessons, advanced creator analytics, captions, a comprehensive accessibility/security audit, native app-store builds and rigorous load testing are not yet implemented/certified.
+Do not claim TikTok-scale or complete feature parity. Ranking is transparent and rule-based, not a large ML model. R2 mode accepts MP4/WebM with a basic file-header check and offers original-file playback, not transcoding/adaptive quality. The Stream provider requires a paid/enabled account and its real integration must be exercised. The current Stream iframe does not record player-specific video analytics. PWA core copy is bilingual; several admin operations, server errors and technical status labels are English. Email verification and recovery, OAuth, robust spam/abuse detection, advanced recommendation, push notifications, live streaming, real-time chat delivery, dedicated structured lessons, advanced creator analytics, captions, a comprehensive accessibility/security audit, native app-store builds and rigorous load testing are not yet implemented/certified.
 
 Before public release: add verified email and recovery, 2FA or managed identity for staff, stronger rate limits/Turnstile, service quotas and abuse monitoring, video scanning/transcoding, moderation staffing, content removal/appeals policy, consent/privacy/terms and copyright process, backup/restore and monitoring, accessibility and device testing. Obtain permission for any religious recordings, recitations, media and assets uploaded to the platform. Respect scholarly differences; review for policy violations rather than judging an interpretation by automated systems.

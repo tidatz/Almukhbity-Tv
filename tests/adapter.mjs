@@ -1,11 +1,16 @@
 import {DatabaseSync} from 'node:sqlite';
-import {readFileSync,existsSync,mkdirSync,writeFileSync,unlinkSync,statSync} from 'node:fs';
+import {readFileSync,readdirSync,existsSync,mkdirSync,writeFileSync,unlinkSync,statSync} from 'node:fs';
 import {join,resolve,extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../',import.meta.url));
 export function createEnv({dbPath=':memory:',mediaDir=null}={}){
  const sql=new DatabaseSync(dbPath);sql.exec('PRAGMA foreign_keys=ON');
- if(!sql.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").get())sql.exec(readFileSync(join(root,'migrations/0001_initial.sql'),'utf8'));
+ sql.exec("CREATE TABLE IF NOT EXISTS _local_migrations(name TEXT PRIMARY KEY)");
+ for(const file of readdirSync(join(root,'migrations')).filter(f=>f.endsWith('.sql')).sort()){
+  if(sql.prepare('SELECT 1 FROM _local_migrations WHERE name=?').get(file))continue;
+  if(file==='0001_initial.sql'&&sql.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").get()){sql.prepare('INSERT INTO _local_migrations VALUES(?)').run(file);continue}
+  sql.exec('BEGIN');try{sql.exec(readFileSync(join(root,'migrations',file),'utf8'));sql.prepare('INSERT INTO _local_migrations VALUES(?)').run(file);sql.exec('COMMIT')}catch(err){sql.exec('ROLLBACK');throw err}
+ }
  const DB={prepare(query){let args=[];return {bind(...values){args=values;return this},async first(){return sql.prepare(query).get(...args)||null},async all(){return {results:sql.prepare(query).all(...args)}},async run(){return {meta:{changes:Number(sql.prepare(query).run(...args).changes)}}}}},async batch(stmts){sql.exec('BEGIN');try{const results=[];for(const stmt of stmts)results.push(await stmt.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}};
  const blobs=new Map();if(mediaDir)mkdirSync(mediaDir,{recursive:true});const physical=k=>join(mediaDir,Buffer.from(k).toString('hex'));
  const read=k=>mediaDir?(existsSync(physical(k))?readFileSync(physical(k)):null):blobs.get(k);

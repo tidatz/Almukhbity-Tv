@@ -42,7 +42,7 @@ npx wrangler secret put CF_STREAM_TOKEN
 npx wrangler secret put CF_STREAM_HOST
 ```
 
-CF_STREAM_HOST is solely the host such as customer-YOURCODE.cloudflarestream.com (no protocol/path), found in Cloudflare Stream's video player URL. Set `VIDEO_PROVIDER` to `stream` in wrangler.jsonc and redeploy. New uploads use Stream; existing R2 videos remain playable. The Worker generates single-use upload intents and checks provider processing state on request and a scheduled cron. Video status is never trusted from the client. The app uses signed, short-lived Stream iframe playback; previously issued tokens may continue to work until their expiry, even after moderation. In R2 mode each media access is checked against the database.
+CF_STREAM_HOST is solely the host such as customer-YOURCODE.cloudflarestream.com (no protocol/path), found in Cloudflare Stream's video player URL. Set `VIDEO_PROVIDER` to `stream` in wrangler.jsonc and redeploy. New uploads use Stream; existing R2 videos remain playable. The Worker generates single-use upload intents and checks provider processing state on request and a scheduled cron. Video status is never trusted from the client. The app uses signed, short-lived Stream iframe and native HLS playback; previously issued tokens may continue to work until their expiry, even after moderation. In R2 mode each media access is checked against the database.
 
 Verify real upload, processing, signed playback, moderation and token expiry against an actual Stream account before launch. Direct POST upload is capped by the UI at 190 MB and max duration is 10 minutes; resumable tus upload is a later improvement.
 
@@ -62,3 +62,7 @@ Configure repository Actions secret `CLOUDFLARE_API_TOKEN`, restricted to the ta
 - Inspect Cloudflare usage, error logs, rate limits and quota alerts.
 - Establish backup and retention, incident handling and data deletion procedure.
 - Complete security and privacy gates in README. Do not open registration publicly before the gates are met.
+
+## 6. Native Android APK
+
+After the Worker is successfully deployed, set the repository variable `ALMUKHBITY_API_BASE_URL` to the confirmed HTTPS origin or enter the URL when the app first opens. Run the native build workflow. See [MOBILE.md](MOBILE.md).
