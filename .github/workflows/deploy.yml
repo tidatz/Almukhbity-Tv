@@ -29,4 +29,5 @@ jobs:
       - name: Verify deployed backend
         run: |
           npx wrangler deployments list
+          node scripts/smoke-live.mjs
           echo "Open the Worker URL printed by the deploy step, and test /api/health and /api/categories before public launch." >> "$GITHUB_STEP_SUMMARY"

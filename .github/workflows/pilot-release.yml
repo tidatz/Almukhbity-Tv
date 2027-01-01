@@ -14,7 +14,7 @@ on:
         description: New pilot release tag
         required: true
         type: string
-        default: 'v0.1.1-pilot.2'
+        default: 'v0.1.2-pilot.3'
 permissions:
   actions: read
   contents: write
@@ -24,73 +24,26 @@ concurrency:
 jobs:
   pilot:
     # Automatic publishing is limited to this specific trusted main-branch pilot build.
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_sha == 'c36530dafe9fff3861d66f015a1924d196acbc03')
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && startsWith(github.event.workflow_run.head_commit.message, 'Almukhbity v1.0.2:'))
     runs-on: ubuntu-latest
     env:
       LIVE_URL: https://almukhbity-tv.tidatzacademy.workers.dev
       GH_TOKEN: ${{ github.token }}
       ANDROID_RUN_ID: ${{ inputs.android_run_id || github.event.workflow_run.id }}
-      RELEASE_TAG: ${{ inputs.release_tag || 'v0.1.1-pilot.2' }}
+      RELEASE_TAG: ${{ inputs.release_tag || 'v0.1.2-pilot.3' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Verify live D1 media, login and cleanup with an original test clip
-        run: |
-          printf '%s' 'AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAOBbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAAfQAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAqx0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAAfQAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAEAAAABgAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAH0AAAIAAABAAAAAAIkbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAAAwAAAAGABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABz21pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAY9zdGJsAAAAv3N0c2QAAAAAAAAAAQAAAK9hdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAEAAYABIAAAASAAAAAAAAAABFUxhdmM2MS4xOS4xMDEgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAANWF2Y0MBZAAK/+EAGGdkAAqs2UQ2wEQAAAMABAAAAwBgPEiWWAEABmjr48siwP34+AAAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAAyIAAAAAAAAAAYc3R0cwAAAAAAAAABAAAABgAABAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAAEBjdHRzAAAAAAAAAAYAAAABAAAIAAAAAAEAABQAAAAAAQAACAAAAAABAAAAAAAAAAEAAAQAAAAAAQAACAAAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAYAAAABAAAALHN0c3oAAAAAAAAAAAAAAAYAAALbAAAADwAAAAwAAAAMAAAADAAAABQAAAAUc3RjbwAAAAAAAAABAAADsQAAAGF1ZHRhAAAAWW1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAAAAAALGlsc3QAAAAkqXRvbwAAABxkYXRhAAAAAQAAAABMYXZmNjEuNy4xMDMAAAAIZnJlZQAAAyptZGF0AAACrgYF//+q3EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE2NCByMzEwOCAzMWUxOWY5IC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZWZ0IDIwMDMtMjAyMyAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3JnL3gyNjQuaHRtbCAtIG9wdGlvbnM6IGNhYmFjPTEgcmVmPTMgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MzoweDExMyBtZT1oZXggc3VibWU9NyBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0xIG1lX3JhbmdlPTE2IGNocm9tYV9tZT0xIHRyZWxsaXM9MSA4eDhkY3Q9MSBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0tMiB0aHJlYWRzPTMgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBhdD0wIGNvbnN0cmFpbmVkX2ludHJhPTAgYmZyYW1lcz0zIGJfcHlyYW1pZD0yIGJfYWRhcHQ9MSBiX2JpYXM9MCBkaXJlY3Q9MSB3ZWlnaHRiPTEgb3Blbl9nb3A9MCB3ZWlnaHRwPTIga2V5aW50PTI1MCBrZXlpbnRfbWluPTEyIHNjZW5lY3V0PTQwIGludHJhX3JlZnJlc2g9MCByY19sb29rYWhlYWQ9NDAgcmM9Y3JmIG1idHJlZT0xIGNyZj0yMy4wIHFjb21wPTAuNjAgcXBtaW49MCBxcG1heD02OSBxcHN0ZXA9NCBpcF9yYXRpbz0xLjQwIGFxPTE6MS4wMACAAAAAJWWIhAA///73aJ8Cm15hqoDklcUjrO6CviqTy2WCsRWgiEDAIdEAAAALQZokbEN//qeEqYAAAAAIQZ5CeIb/Au8AAAAIAZ5hdEM/A1YAAAAIAZ5jakM/A1cAAAAQQZplSahBaJlMCGf//p4R+w==' | base64 -d > /tmp/almukhbity-smoke.mp4
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import fs from 'node:fs';
-          import crypto from 'node:crypto';
-          const origin=process.env.LIVE_URL;
-          let token='',videoId='';
-          const username='smoke_'+crypto.randomUUID().replaceAll('-','').slice(0,16);
-          const password=crypto.randomUUID();
-          async function call(path,method='GET',data,authenticated=true){
-            const headers={'X-Almukhbity-Client':'native',...(token&&authenticated?{Authorization:'Bearer '+token}:{}),...(data!==undefined?{'Content-Type':'application/json'}:{})};
-            const response=await fetch(origin+'/api'+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data),redirect:'error'});
-            if(!response.ok)throw new Error(method+' '+path+' failed: '+response.status+' '+(await response.text()).slice(0,300));
-            return response.json();
-          }
-          try{
-            assert.equal((await call('/health')).database,true);
-            assert.equal((await call('/config')).provider,'d1');
-            assert.equal((await call('/categories')).items.length,12);
-            const user=await call('/auth/register','POST',{username,email:username+'@example.invalid',name:'Temporary system test',password},false);
-            token=user.token;assert.ok(token);
-            const login=await call('/auth/login','POST',{email:username+'@example.invalid',password},false);token=login.token;
-            const video=await call('/videos','POST',{title:'Temporary system test (automatic cleanup)',category:'education',rights:true});videoId=video.id;
-            const source=fs.readFileSync('/tmp/almukhbity-smoke.mp4');
-            // Valid ISO-BMFF free box adds padding to exercise cross-chunk media reads.
-            const padding=Buffer.alloc(140000);padding.writeUInt32BE(padding.length,0);padding.write('free',4);
-            const bytes=Buffer.concat([source,padding]);
-            assert.ok(bytes.length>0&&bytes.length<=4194304);
-            const upload=await fetch(origin+video.uploadUrl,{method:'PUT',headers:{'X-Almukhbity-Client':'native',Authorization:'Bearer '+token,'Content-Type':'application/octet-stream'},body:bytes,redirect:'error'});
-            assert.equal(upload.status,200,await upload.text());
-            const playback=await call('/videos/'+video.id+'/play');
-            assert.equal(playback.provider,'d1');
-            const response=await fetch(origin+playback.url,{headers:{Range:'bytes=0-199'}});
-            assert.equal(response.status,206);
-            assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes.subarray(0,200));
-            const full=await fetch(origin+playback.url);assert.equal(full.status,200);
-            assert.deepEqual(Buffer.from(await full.arrayBuffer()),bytes);
-            console.log('Live health, 12 categories, signup, login and uploaded MP4/range verification passed.');
-          }finally{
-            if(token){
-              if(videoId)await call('/videos/'+videoId,'DELETE').catch(e=>console.warn('Video cleanup: '+e.message));
-              await call('/me','DELETE',{password});
-              console.log('Temporary test account and media cleaned up.');
-            }
-          }
-          JS
+      - name: Verify live chunked video and metadata-free publication
+        run: node scripts/smoke-live.mjs
       - name: Download verified native artifacts
         run: |
           test "${ANDROID_RUN_ID}" != ''
           test "$(gh run view "$ANDROID_RUN_ID" --json conclusion --jq .conclusion)" = success
           test "$(gh run view "$ANDROID_RUN_ID" --json workflowName --jq .workflowName)" = 'Android APK and native build validation'
           test "$(gh run view "$ANDROID_RUN_ID" --json headBranch --jq .headBranch)" = main
-          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then test "$(gh run view "$ANDROID_RUN_ID" --json headSha --jq .headSha)" = c36530dafe9fff3861d66f015a1924d196acbc03; fi
           mkdir -p release/apk release/aab
           gh run download "$ANDROID_RUN_ID" --name almukhbity-tv-android-apk-test --dir release/apk
           gh run download "$ANDROID_RUN_ID" --name almukhbity-tv-android-aab-test --dir release/aab
@@ -104,5 +57,5 @@ jobs:
           TAG="$RELEASE_TAG"
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-pilot\.[0-9]+$ ]]
           if gh release view "$TAG" >/dev/null 2>&1; then echo 'Pilot prerelease already exists'; exit 0; fi
-          printf 'Native Android pilot (test signing; not Play Store distribution).\n\nServer: %s\nEnter the server URL on first launch if requested.\n\nAndroid source build run: %s\n\nD1-only media: max 4 MiB per clip, 64 MiB aggregate. No R2 subscription. This pilot is not certified for public-scale production; actual device testing and formal Android/iOS signing remain required.\n' "$LIVE_URL" "$ANDROID_RUN_ID" > release/notes.md
+          printf 'Native Android pilot (test signing; not Play Store distribution).\n\nServer: %s\nEnter the server URL on first launch if requested.\n\nAndroid source build run: %s\n\nD1 chunked media: no separate 4 MiB per-clip limit, shared 256 MiB pilot media budget. Device-side supported-format conversion; no R2 subscription. This pilot is not certified for public-scale production; actual device testing and formal Android/iOS signing remain required.\n' "$LIVE_URL" "$ANDROID_RUN_ID" > release/notes.md
           gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --title "ALMUKHBITY TV — Android $TAG" --notes-file release/notes.md release/Almukhbity-TV-pilot.apk release/Almukhbity-TV-pilot.aab release/SHA256SUMS.txt

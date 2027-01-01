@@ -6,7 +6,7 @@ Use your own authenticated Cloudflare account. Do not paste passwords, sensitive
 
 ## 1. Provision (D1-only preview, no R2 activation)
 
-The current configuration binds the existing project D1 database. It does not require a paid R2 or Stream subscription. D1 is used for bounded preview media only (4 MiB/video and 64 MiB combined): this is a small pilot, not production-scale storage. Cloudflare free-tier limits still apply.
+The current configuration binds the existing project D1 database. It does not require a paid R2 or Stream subscription. D1 is used for chunked media with a 256 MiB shared pilot budget; the legacy direct route retains its 4 MiB limit for compatibility. Each new segment is at most 1 MiB. D1 is not production-scale video storage. Cloudflare free-tier limits still apply.
 
 ```sh
 npm ci
