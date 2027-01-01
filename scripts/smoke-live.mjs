@@ -11,7 +11,8 @@ async function call(path,method='GET',data,authenticated=true){
 }
 try{
  assert.equal((await call('/health')).database,true);
- const config=await call('/config');assert.equal(config.provider,'d1');assert.equal(config.chunkUpload,true);
+ let config;for(let attempt=0;attempt<12;attempt++){try{config=await call('/config');if(config.chunkUpload===true)break}catch(e){if(attempt===11)throw e}if(attempt<11)await new Promise(r=>setTimeout(r,5000))}
+ assert.equal(config?.provider,'d1');assert.equal(config?.chunkUpload,true,'New Worker revision did not propagate in time');
  assert.ok(config.storageRemainingBytes>=6*1024*1024,'Need 6 MiB free to verify live chunked media');
  const registration=await call('/auth/register','POST',{username,email:username+'@example.invalid',name:'Temporary system test',password},false);
  token=registration.token;assert.ok(token);
