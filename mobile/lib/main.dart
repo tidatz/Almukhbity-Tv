@@ -63,6 +63,34 @@ String count(dynamic v) {
       : '$n';
 }
 
+Widget personAvatar(Data? data, double radius) {
+  final name = str(data?['name']), path = str(data?['avatar']);
+  final allowed = RegExp(r'^/api/avatars/[a-zA-Z0-9_-]+(?:\?v=\d+)?$')
+      .hasMatch(path);
+  return CircleAvatar(
+    radius: radius,
+    backgroundColor: panel,
+    foregroundImage: allowed
+        ? NetworkImage(api.uri(path).toString(), headers: api.headers)
+        : null,
+    onForegroundImageError: allowed ? (_, __) {} : null,
+    child: Text(
+      name.isEmpty ? 'A' : name[0].toUpperCase(),
+      style: TextStyle(
+        color: mint,
+        fontWeight: FontWeight.w800,
+        fontSize: radius * .9,
+      ),
+    ),
+  );
+}
+
+Widget brandLockup({double width = 208}) => Image.asset(
+  'assets/logo.png',
+  width: width,
+  semanticLabel: 'ALMUKHBITY TV',
+);
+
 class Almukhbity extends StatelessWidget {
   const Almukhbity({super.key});
   @override
@@ -125,7 +153,7 @@ class _ServerPageState extends State<ServerPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Image.asset('assets/icon.png', height: 100),
+                Center(child: brandLockup(width: 245)),
                 const SizedBox(height: 22),
                 const Text(
                   'Almukhbity TV',
@@ -208,14 +236,7 @@ class _LoginPageState extends State<LoginPage> {
     body: ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        const Text(
-          'Almukhbity TV',
-          style: TextStyle(
-            color: gold,
-            fontSize: 30,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
+        Center(child: brandLockup(width: 250)),
         const SizedBox(height: 20),
         if (signup) ...[
           TextField(
@@ -709,7 +730,7 @@ class FeedWelcome extends StatelessWidget {
                 Text(
                   following
                       ? txt('Marafiki wako', 'Your community')
-                      : txt('Karibu Almukhbity TV', 'Welcome to Almukhbity TV'),
+                      : txt('Karibu ALMUKHBITY TV', 'Welcome to ALMUKHBITY TV'),
                   style: const TextStyle(
                     color: mint,
                     fontWeight: FontWeight.w700,
@@ -872,7 +893,9 @@ class _VideoPanelState extends State<VideoPanel>
     final g = ++gen;
     try {
       if (mounted) setState(() => error = '');
-      final info = await api.request('/videos/${v['id']}/play');
+      final info = v['provider'] == 'r2'
+          ? <String, dynamic>{'provider': 'r2', 'url': '/api/media/${v['id']}'}
+          : await api.request('/videos/${v['id']}/play');
       final stream = info['provider'] == 'stream';
       final u = api.uri(str(stream ? info['hls'] : info['url']));
       final p = VideoPlayerController.networkUrl(
@@ -1202,20 +1225,7 @@ class _VideoPanelState extends State<VideoPanel>
                       child: CircleAvatar(
                         radius: 23,
                         backgroundColor: Colors.white,
-                        child: CircleAvatar(
-                          radius: 21,
-                          backgroundColor: panel,
-                          child: Text(
-                            str(v['name']).isEmpty
-                                ? 'A'
-                                : str(v['name'])[0].toUpperCase(),
-                            style: const TextStyle(
-                              color: mint,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 22,
-                            ),
-                          ),
-                        ),
+                        child: personAvatar(v, 21),
                       ),
                     ),
                     if (api.user?['id'] != v['creator_id'])
@@ -1686,7 +1696,7 @@ class _SearchState extends State<SearchPage> {
         if (loading) const LinearProgressIndicator(),
         for (final person in people)
           ListTile(
-            leading: const CircleAvatar(child: Icon(Icons.person)),
+            leading: personAvatar(person, 22),
             title: Text(str(person['name'])),
             subtitle: Text('@${person['username']}'),
             onTap: () => Navigator.push(
@@ -2524,6 +2534,46 @@ class _ProfileState extends State<ProfilePage> {
     if (mounted) setState(() => loading = false);
   }
 
+  Future<void> changePhoto() async {
+    final option = await showModalBottomSheet<String>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: Text(txt('Chagua picha', 'Choose photo')),
+              onTap: () => Navigator.pop(c, 'gallery'),
+            ),
+            if (str(api.user?['avatar']).isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.delete_outline),
+                title: Text(txt('Ondoa picha', 'Remove photo')),
+                onTap: () => Navigator.pop(c, 'remove'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || option == null) return;
+    await protect(context, () async {
+      if (option == 'remove') {
+        await api.removeAvatar();
+        return;
+      }
+      final photo = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 384,
+        maxHeight: 384,
+        imageQuality: 78,
+      );
+      if (photo == null) return;
+      await api.setAvatar(photo);
+      if (mounted) toast(context, txt('Picha imehifadhiwa', 'Photo saved'));
+    });
+    if (mounted) await load();
+  }
+
   Future<void> edit() async {
     final n = TextEditingController(text: str(api.user?['name'])),
         b = TextEditingController(text: str(api.user?['bio']));
@@ -2707,7 +2757,7 @@ class _ProfileState extends State<ProfilePage> {
           padding: const EdgeInsets.all(20),
           children: [
             const SizedBox(height: 40),
-            Image.asset('assets/icon.png', height: 100),
+            Center(child: brandLockup(width: 245)),
             const SizedBox(height: 20),
             const Text(
               'Almukhbity TV',
@@ -2760,19 +2810,37 @@ class _ProfileState extends State<ProfilePage> {
                 ],
               ),
               Center(
-                child: CircleAvatar(
-                  radius: 44,
-                  backgroundColor: panel,
-                  child: Text(
-                    str(api.user?['name']).isEmpty
-                        ? 'A'
-                        : str(api.user?['name'])[0].toUpperCase(),
-                    style: const TextStyle(
-                      fontSize: 36,
-                      color: mint,
-                      fontWeight: FontWeight.w800,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    personAvatar(api.user, 44),
+                    Positioned(
+                      bottom: -2,
+                      right: -5,
+                      child: Semantics(
+                        button: true,
+                        label: txt('Badilisha picha', 'Change photo'),
+                        child: InkWell(
+                          onTap: changePhoto,
+                          customBorder: const CircleBorder(),
+                          child: Container(
+                            width: 33,
+                            height: 33,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: mint,
+                              border: Border.all(color: bg, width: 2.5),
+                            ),
+                            child: const Icon(
+                              Icons.camera_alt_rounded,
+                              color: bg,
+                              size: 18,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               ),
               const SizedBox(height: 9),
@@ -2942,10 +3010,7 @@ class _PublicProfileState extends State<PublicProfile> {
         : ListView(
             padding: const EdgeInsets.all(18),
             children: [
-              const CircleAvatar(
-                radius: 40,
-                child: Icon(Icons.person, size: 42),
-              ),
+              Center(child: personAvatar(p, 40)),
               const SizedBox(height: 12),
               Text(
                 str(p?['name']),

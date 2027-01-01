@@ -1,0 +1,20 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../src/worker.mjs';
+import {createEnv} from './adapter.mjs';
+import {readFileSync} from 'node:fs';
+test('Profile photo upload, delivery, access, replacement and cleanup',async()=>{
+ const env=createEnv({videoProvider:'d1'}),origin='https://avatar.test';
+ const call=(path,method='GET',body,token='')=>worker.fetch(new Request(origin+path,{method,headers:{'X-Almukhbity-Client':'native',...(token?{Authorization:'Bearer '+token}:{}),...(body!==undefined?{'Content-Type':body instanceof Uint8Array?'application/octet-stream':'application/json'}:{})},body:body instanceof Uint8Array?body:body===undefined?undefined:JSON.stringify(body)}),env);
+ const register=async username=>(await(await call('/api/auth/register','POST',{name:username,username,email:username+'@qa.invalid',password:'testpassword1234'})).json());
+ const owner=await register('photo_owner'),other=await register('photo_other');const bytes=readFileSync(new URL('../public/icon-192.png',import.meta.url));
+ assert.equal((await call('/api/me/avatar','PUT',bytes)).status,401);
+ assert.equal((await call('/api/me/avatar','PUT',new Uint8Array([0,1,2,3]),owner.token)).status,415);
+ const put=await call('/api/me/avatar','PUT',bytes,owner.token);assert.equal(put.status,200);const user=(await put.json()).user;assert.match(user.avatar,/^\/api\/avatars\//);
+ const get=await call(user.avatar);assert.equal(get.headers.get('Content-Type'),'image/png');assert.deepEqual(Buffer.from(await get.arrayBuffer()),bytes);
+ assert.equal((await (await call('/api/users/'+owner.user.id,'GET',undefined,other.token)).json()).profile.avatar,user.avatar);
+ assert.equal((await call('/api/users/'+other.user.id+'/block','PUT',undefined,owner.token)).status,200);
+ assert.equal((await call(user.avatar,'GET',undefined,other.token)).status,404);
+ const rm=await call('/api/me/avatar','DELETE',undefined,owner.token);assert.equal((await rm.json()).user.avatar,null);assert.equal((await call(user.avatar)).status,404);
+ assert.equal(env.sql.prepare('SELECT COUNT(*) n FROM user_avatars').get().n,0);
+});
