@@ -4,23 +4,18 @@
 
 Use your own authenticated Cloudflare account. Do not paste passwords, sensitive tokens or secret keys into the public repository or chat. Authenticate Wrangler in your own terminal with the Cloudflare dashboard login flow, or use GitHub Actions encrypted secrets.
 
-## 1. Provision
+## 1. Provision (D1-only preview, no R2 activation)
+
+The current configuration binds the existing project D1 database. It does not require a paid R2 or Stream subscription. D1 is used for bounded preview media only (4 MiB/video and 64 MiB combined): this is a small pilot, not production-scale storage. Cloudflare free-tier limits still apply.
 
 ```sh
 npm ci
 npx wrangler login
-npx wrangler d1 create almukhbity-tv
-npx wrangler r2 bucket create almukhbity-media
-```
-
-R2 may require enabling billing. Cloudflare Stream is optional and may incur usage charges; confirm budget before enabling. Copy the D1 UUID returned from creation into `wrangler.jsonc`, replacing the all-zero `database_id`. Keep D1 and R2 private, in the same account as the Worker.
-
-If using a different bucket name, change the R2 binding as well. Do not change the binding names DB / MEDIA.
-
-```sh
 npm run db:remote
 npm run deploy
 ```
+
+Only if the owner approves R2 billing in future: activate R2, create a private bucket, add an R2 binding named MEDIA to wrangler.jsonc, and set VIDEO_PROVIDER to r2 (or configure Stream). Existing D1 preview objects retain their storage key and remain playable.
 
 The deploy command prints the actual Workers HTTPS address. Use that URL and register the owner account. The owner can grant the first super-admin role with the guarded SQL command in README, then assign other staff from the dashboard.
 
@@ -52,7 +47,7 @@ In Cloudflare Workers settings, attach a domain you own. Confirm HTTPS. Add `/ad
 
 ## 4. Manual GitHub Actions deployment
 
-Configure repository Actions secret `CLOUDFLARE_API_TOKEN`, restricted to the target account's Worker deployment, D1 and required resources. Set `CLOUDFLARE_ACCOUNT_ID` as a repository variable or secret. Run the workflow named **Deploy to Cloudflare** manually after securely configuring the token and account ID. It provisions or reuses the named D1 database and R2 bucket, injects the real database UUID into the ephemeral build configuration, tests, applies migrations and deploys. It does not publish credentials or make an R2 bucket public. The token must permit Workers Scripts, D1 and R2 management in the intended account. R2 must already be enabled by the account owner; this workflow does not enable a paid subscription. The workflow is never triggered automatically on pushes to avoid unintended production publication.
+Configure repository Actions secret `CLOUDFLARE_API_TOKEN`, restricted to the target account's Worker deployment, D1 and required resources. Set `CLOUDFLARE_ACCOUNT_ID` as a repository variable or secret. Run the workflow named **Deploy to Cloudflare** manually after securely configuring the token and account ID. It provisions or reuses the named D1 database and an R2 bucket only when explicitly configured, injects the real database UUID into the ephemeral build configuration, tests, applies migrations and deploys. It does not publish credentials or make an R2 bucket public. The token must permit Workers Scripts and D1 management in the intended account. R2 permissions and prior activation are needed only if R2 is explicitly configured. This workflow does not enable any paid subscription. The workflow is never triggered automatically on pushes to avoid unintended production publication.
 
 ## 5. Production verification
 

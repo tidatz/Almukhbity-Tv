@@ -17,15 +17,9 @@
       "migrations_dir": "migrations"
     }
   ],
-  "r2_buckets": [
-    {
-      "binding": "MEDIA",
-      "bucket_name": "almukhbity-media"
-    }
-  ],
   "vars": {
-    "VIDEO_PROVIDER": "r2",
-    "MAX_UPLOAD_MB": "25"
+    "VIDEO_PROVIDER": "d1",
+    "MAX_UPLOAD_MB": "4"
   },
   "triggers": {
     "crons": [

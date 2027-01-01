@@ -15,7 +15,7 @@ The previous GitHub commit 6cec5233161f8227f05c026b23d65cc4e29dfc6f passed its V
 | Personalization | Rule-based ranking plus dismissal; not behavioral ML |
 | Android APK and AAB | Build workflow; artifact availability depends on successful CI and test signing |
 | iOS IPA | Native source and unsigned compilation workflow; production signing not available |
-| Cloudflare D1/R2/Workers | Local schema and deploy configuration; production requires authorized account and provisioned resources |
+| Cloudflare D1/R2/Workers | D1 database created; D1-only preview mode capped at 4 MiB/video and 64 MiB total, R2 not activated at owner request; live deployment requires verification |
 | Cloudflare Stream | Integration code including signed HLS playback; requires live provider configuration and testing |
 | Live broadcasting, advanced editing, effects, push notifications, advanced ranking, sophisticated automated content review | Not completed |
 | Email verification/recovery, 2FA, security and performance validation, rights/privacy and store readiness | Release blockers for a general public launch |
