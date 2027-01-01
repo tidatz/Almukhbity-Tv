@@ -4,13 +4,13 @@ The goal is a video-first Islamic learning community with its own visual design,
 
 | Journey stage | Existing implementation | Next acceptance requirement |
 |---|---|---|
-| Guest browsing | Public vertical video feed, browser and native clients; registration at interaction | Fast first frame; resume the same interaction after signup; no fabricated demo engagement |
+| Guest browsing | Public vertical video feed, browser and native clients; registration at interaction; web resumes like/save/follow/comment after sign-in | Fast first frame; native resume of individual interaction; no fabricated demo engagement |
 | Account | Email/password, username, session, profile photo, language, sign-out, deletion | Phone OTP and external providers need credentials and security review; age controls and account recovery need policy/testing |
-| Feed | For You, Following, Friends, Trending, autoplay, pause, looping, seek, double tap, save, report | Improve data-saver, watch completion, low-bandwidth buffering and recommendations; avoid unnecessary collection |
-| Search | Real topic, user and video search on the server | Search history, better filtering, hashtags and relevant suggestions |
+| Feed | For You, Following, Friends, Trending, autoplay, pause, looping, seek, double tap, save, report; web data-saver and bounded video prefetch | Native data-saver, watch completion, low-bandwidth buffering and recommendations; avoid unnecessary collection |
+| Search | Real topic, user and video search on the server; web recent-search history | Native search history, better filtering, hashtags and relevant suggestions |
 | Profile | Avatar, posts/saved/liked, creator stats; three-column grid | Native real cover thumbnails, private posts and pinning |
 | Social | Follow, mutual-friends feed, comments/replies, saves, notifications, DMs, blocks and reports | Comment likes/pins, private collections, reposts, message-media consent and retention |
-| Create | Gallery/camera selection on Android, local conversion for supported formats, automatic fallback title, optional metadata, chunked resumable transport primitives | Local draft recovery, background queue, trimming, captions/cover/voiceover, per-video privacy |
+| Create | Gallery/camera selection on Android, local conversion for supported formats, automatic fallback title, optional metadata, chunked retry transport; web local device draft recovery | Native local draft recovery, background queue, trimming, captions/cover/voiceover, per-video privacy |
 | Moderation | Published first, review queue, user reports, moderation actions, appeals, audit | Automated classifiers and staffing escalation; moderation remains necessary |
 | Analytics | Creator totals, views/watch seconds, likes and recommendations from behavior/topic | Accurate completion, retention cohorts and transparent ranking settings |
 | LIVE | Not available on current free storage/video architecture | Real streaming ingest, media delivery, moderation, capacity test and explicit infrastructure approval |
