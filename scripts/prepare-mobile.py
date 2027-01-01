@@ -1,5 +1,5 @@
 """Prepare generated Flutter platform projects. Run after flutter create."""
-import pathlib, shutil, sys, xml.etree.ElementTree as ET, plistlib
+import pathlib, shutil, sys, os, xml.etree.ElementTree as ET, plistlib
 root=pathlib.Path(sys.argv[1]).resolve()
 src=pathlib.Path(__file__).resolve().parents[1]/"mobile"
 for folder in ("lib","assets","test"):
@@ -12,12 +12,32 @@ manifest=root/"android/app/src/main/AndroidManifest.xml"
 if manifest.exists():
     tree=ET.parse(manifest); r=tree.getroot(); app=r.find("application")
     app.set(f"{{{ns}}}label","Almukhbity TV"); app.set(f"{{{ns}}}usesCleartextTraffic","false")
+    app.set(f"{{{ns}}}allowBackup","false")
+    app.set(f"{{{ns}}}fullBackupContent","false")
     if not any(x.get(f"{{{ns}}}name")=="android.permission.INTERNET" for x in r.findall("uses-permission")):
         ET.SubElement(r,"uses-permission",{f"{{{ns}}}name":"android.permission.INTERNET"})
     tree.write(manifest,encoding="utf-8",xml_declaration=True)
     gradle=root/"android/app/build.gradle.kts"
     if gradle.exists():
         text=gradle.read_text().replace("minSdk = flutter.minSdkVersion","minSdk = 24")
+        # A pilot built with an ephemeral key must not conflict with an older build.
+        # Keep the production package id only when the owner provides a persistent release key.
+        signed = bool(os.getenv('ALM_ANDROID_KEYSTORE_PATH'))
+        if signed:
+            config = """    signingConfigs {
+        create("almRelease") {
+            storeFile = file(System.getenv("ALM_ANDROID_KEYSTORE_PATH"))
+            storePassword = System.getenv("ALM_ANDROID_STORE_PASSWORD")
+            keyAlias = System.getenv("ALM_ANDROID_KEY_ALIAS")
+            keyPassword = System.getenv("ALM_ANDROID_KEY_PASSWORD")
+        }
+    }
+"""
+            text = text.replace('    buildTypes {', config + '    buildTypes {').replace('signingConfig = signingConfigs.getByName("debug")','signingConfig = signingConfigs.getByName("almRelease")')
+        else:
+            text=text.replace('applicationId = "tv.almukhbity.app"','applicationId = "tv.almukhbity.pilot.v110"')
+            if 'applicationId = "tv.almukhbity.pilot.v110"' not in text:
+                raise RuntimeError('Could not set isolated pilot application ID')
         gradle.write_text(text)
     for icon in (root/"android/app/src/main/res").glob("mipmap-*/ic_launcher.png"):
         from subprocess import run

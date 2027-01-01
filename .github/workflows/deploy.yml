@@ -1,5 +1,8 @@
 name: Deploy to Cloudflare
 on:
+  push:
+    branches: [main]
+    paths: ['public/**', 'src/**', 'migrations/**', 'wrangler.jsonc', 'scripts/smoke-live.mjs']
   workflow_dispatch:
 permissions:
   contents: read

@@ -2,7 +2,7 @@ name: Android APK and native build validation
 on:
   push:
     branches: [main]
-    paths: ['mobile/**', 'scripts/prepare-mobile.py', '.github/workflows/native.yml', 'src/worker.mjs']
+    paths: ['mobile/**', 'scripts/prepare-mobile.py', 'scripts/check-apk.sh', 'scripts/install-apk.sh', '.github/workflows/native.yml', 'src/worker.mjs']
   workflow_dispatch:
     inputs:
       api_base_url:
@@ -14,6 +14,7 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -30,6 +31,19 @@ jobs:
           python-version: '3.12'
       - run: python3 -m pip install pillow
       - run: flutter create --platforms=android --org tv.almukhbity --project-name app --no-pub native-build
+      - name: Prepare optional stable signing key
+        env:
+          KEYSTORE: ${{ secrets.ALMUKHBITY_ANDROID_KEYSTORE_B64 }}
+          ALM_ANDROID_STORE_PASSWORD: ${{ secrets.ALMUKHBITY_ANDROID_STORE_PASSWORD }}
+          ALM_ANDROID_KEY_ALIAS: ${{ secrets.ALMUKHBITY_ANDROID_KEY_ALIAS }}
+          ALM_ANDROID_KEY_PASSWORD: ${{ secrets.ALMUKHBITY_ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$KEYSTORE" ]]; then
+            test -n "$ALM_ANDROID_STORE_PASSWORD" && test -n "$ALM_ANDROID_KEY_ALIAS" && test -n "$ALM_ANDROID_KEY_PASSWORD"
+            umask 077
+            printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/alm-release.jks"
+            echo "ALM_ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/alm-release.jks" >> "$GITHUB_ENV"
+          fi
       - run: python3 scripts/prepare-mobile.py native-build
       - name: Resolve and test source
         working-directory: native-build
@@ -40,8 +54,35 @@ jobs:
       - name: Build installable APK
         working-directory: native-build
         env:
+          ALM_ANDROID_STORE_PASSWORD: ${{ secrets.ALMUKHBITY_ANDROID_STORE_PASSWORD }}
+          ALM_ANDROID_KEY_ALIAS: ${{ secrets.ALMUKHBITY_ANDROID_KEY_ALIAS }}
+          ALM_ANDROID_KEY_PASSWORD: ${{ secrets.ALMUKHBITY_ANDROID_KEY_PASSWORD }}
           API_BASE_URL: ${{ inputs.api_base_url || vars.ALMUKHBITY_API_BASE_URL || 'https://almukhbity-tv.tidatzacademy.workers.dev' }}
         run: flutter build apk --release --dart-define="API_BASE_URL=$API_BASE_URL"
+      - name: Inspect APK signature, package, ABI and alignment
+        run: bash scripts/check-apk.sh native-build/build/app/outputs/flutter-apk/app-release.apk
+      - name: Enable Android emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install and open exact release APK on Android 15
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash scripts/install-apk.sh native-build/build/app/outputs/flutter-apk/app-release.apk
+      - name: Archive Android launch diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-install-diagnostics
+          path: native-build/diagnostics/
+          if-no-files-found: ignore
       - name: Archive APK
         uses: actions/upload-artifact@v4
         with:
@@ -51,6 +92,9 @@ jobs:
       - name: Build AAB (test signing only)
         working-directory: native-build
         env:
+          ALM_ANDROID_STORE_PASSWORD: ${{ secrets.ALMUKHBITY_ANDROID_STORE_PASSWORD }}
+          ALM_ANDROID_KEY_ALIAS: ${{ secrets.ALMUKHBITY_ANDROID_KEY_ALIAS }}
+          ALM_ANDROID_KEY_PASSWORD: ${{ secrets.ALMUKHBITY_ANDROID_KEY_PASSWORD }}
           API_BASE_URL: ${{ inputs.api_base_url || vars.ALMUKHBITY_API_BASE_URL || 'https://almukhbity-tv.tidatzacademy.workers.dev' }}
         run: flutter build appbundle --release --dart-define="API_BASE_URL=$API_BASE_URL"
       - name: Archive test AAB

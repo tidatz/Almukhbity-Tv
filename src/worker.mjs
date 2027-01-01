@@ -176,6 +176,7 @@ async function route(r,e){
  let where=visible+' AND '+blocked,args=[uid,uid,uid,uid,uid];
  if(mode==='for_you'&&uid){where+=' AND NOT EXISTS(SELECT 1 FROM feed_dismissals fd WHERE fd.user_id=? AND fd.video_id=v.id)';args.push(uid)}
  if(mode==='following'||mode==='friends'){where+=' AND EXISTS(SELECT 1 FROM follows WHERE follower_id=? AND followed_id=v.creator_id)';args.push(uid);if(mode==='friends'){where+=' AND EXISTS(SELECT 1 FROM follows WHERE followed_id=? AND follower_id=v.creator_id)';args.push(uid)}}
+ if(mode==='liked'){need(u);where+=' AND EXISTS(SELECT 1 FROM likes WHERE user_id=? AND video_id=v.id)';args.push(uid)}
  if(mode==='saved'){need(u);where+=' AND EXISTS(SELECT 1 FROM bookmarks WHERE user_id=? AND video_id=v.id)';args.push(uid)}
  if(mode==='mine'){need(u);where='v.creator_id=?';args=[uid,uid,uid,uid]}
  if(category){where+=' AND v.category_id=?';args.push(category)}
@@ -253,7 +254,7 @@ async function route(r,e){
  if(parts[1]==='users'&&parts[2]){
  const target=parts[2],action=parts[3],person=await get(e,"SELECT id,name,username,bio,avatar,verified,status,created_at FROM users WHERE id=? AND status='active'",target);if(!person)fail(404,'User not found');if(!action&&method==='GET'){
  if(u&&await get(e,'SELECT 1 FROM blocks WHERE blocker_id=? AND blocked_id=?',target,uid))fail(404,'User not found');
- return json({profile:{...person,followers:(await get(e,'SELECT COUNT(*) n FROM follows WHERE followed_id=?',target)).n,following:(await get(e,'SELECT COUNT(*) n FROM follows WHERE follower_id=?',target)).n,isFollowing:!!await get(e,'SELECT 1 FROM follows WHERE follower_id=? AND followed_id=?',uid,target),isBlocked:!!await get(e,'SELECT 1 FROM blocks WHERE blocker_id=? AND blocked_id=?',uid,target)}})
+ return json({profile:{...person,followers:(await get(e,'SELECT COUNT(*) n FROM follows WHERE followed_id=?',target)).n,following:(await get(e,'SELECT COUNT(*) n FROM follows WHERE follower_id=?',target)).n,likes:(await get(e,"SELECT COUNT(*) n FROM likes l JOIN videos v ON v.id=l.video_id WHERE v.creator_id=? AND v.status='published'",target)).n,isFollowing:!!await get(e,'SELECT 1 FROM follows WHERE follower_id=? AND followed_id=?',uid,target),isBlocked:!!await get(e,'SELECT 1 FROM blocks WHERE blocker_id=? AND blocked_id=?',uid,target)}})
  }
  if(['follow','block'].includes(action)&&['PUT','DELETE'].includes(method)){need(u);if(target===uid)fail(400,'Cannot target your own account');const follow=action==='follow',table=follow?'follows':'blocks',col1=follow?'follower_id':'blocker_id',col2=follow?'followed_id':'blocked_id';if(method==='PUT'){if(follow&&await get(e,'SELECT 1 FROM blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?)',uid,target,target,uid))fail(403,'User blocked');const result=await run(e,`INSERT OR IGNORE INTO ${table}(${col1},${col2}) VALUES(?,?)`,uid,target);if(follow&&result.meta.changes)await batch(e,[notify(e,target,uid,'follow',uid)]);if(!follow)await run(e,'DELETE FROM follows WHERE (follower_id=? AND followed_id=?) OR (follower_id=? AND followed_id=?)',uid,target,target,uid)}else await run(e,`DELETE FROM ${table} WHERE ${col1}=? AND ${col2}=?`,uid,target);return json({ok:true})}
  }
