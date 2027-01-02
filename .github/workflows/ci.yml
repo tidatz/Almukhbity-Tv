@@ -48,6 +48,7 @@ jobs:
           python scripts/ui-smoke.py
           python scripts/conversion-smoke.py
           python scripts/guide-ui-smoke.py
+          python scripts/owner-ui-smoke.py
       - name: Save UI evidence
         if: always()
         uses: actions/upload-artifact@v4

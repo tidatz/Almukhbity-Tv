@@ -35,8 +35,8 @@ if manifest.exists():
 """
             text = text.replace('    buildTypes {', config + '    buildTypes {').replace('signingConfig = signingConfigs.getByName("debug")','signingConfig = signingConfigs.getByName("almRelease")')
         else:
-            text=text.replace('applicationId = "tv.almukhbity.app"','applicationId = "tv.almukhbity.pilot.v122"')
-            if 'applicationId = "tv.almukhbity.pilot.v122"' not in text:
+            text=text.replace('applicationId = "tv.almukhbity.app"','applicationId = "tv.almukhbity.pilot.v123"')
+            if 'applicationId = "tv.almukhbity.pilot.v123"' not in text:
                 raise RuntimeError('Could not set isolated pilot application ID')
         gradle.write_text(text)
     activity=root/"android/app/src/main/kotlin/tv/almukhbity/app/MainActivity.kt"

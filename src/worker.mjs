@@ -150,7 +150,17 @@ async function route(r,e){
  if(method!=='GET'&&method!=='HEAD'){const chunk=parts[1]==='videos'&&parts[3]==='chunk'&&method==='PUT';await rate(e,(chunk?'segment:':'write:')+(uid||ip(r)),chunk?300:120);}
  if(path==='/api/health'){const status=await get(e,'SELECT COUNT(*) n FROM categories WHERE active=1');return json({ok:true,database:status.n>=0,service:'Almukhbity TV'})}
  if(path==='/api/me'&&method==='GET')return json({user:publicUser(u)});
- if(path==='/api/config'&&method==='GET'){const d1=e.VIDEO_PROVIDER==='d1';return json({provider:e.VIDEO_PROVIDER==='stream'?'stream':d1?'d1':'r2',maxUploadMb:d1?200:Math.min(80,Number(e.MAX_UPLOAD_MB)||25),maxUploadBytes:d1?MAX_VIDEO_BYTES:Math.min(MAX_VIDEO_BYTES,Math.min(80,Number(e.MAX_UPLOAD_MB)||25)*1024*1024),legacyMaxUploadBytes:d1?D1_VIDEO_MAX:null,avatarUpload:true,posterUpload:true,uploadConcurrency:3,chunkUpload:d1,chunkBytes:SEGMENT_SIZE,storageRemainingBytes:d1?Math.max(0,MEDIA_BUDGET-await mediaUsage(e)):null,streamConfigured:streamConfigured(e),announcement:(await get(e,"SELECT value FROM settings WHERE key='announcement'"))?.value||''})}
+ if(path==='/api/owner-claim'&&['GET','POST'].includes(method)){
+ need(u);const ready=!!await get(e,"SELECT 1 FROM users WHERE role='super_admin'");
+ if(method==='GET')return json({eligible:!ready&&u.role==='user',accountEmail:u.email,username:u.username,role:u.role});
+ if(ready||u.role!=='user')fail(409,'Owner access is already established or account is ineligible');
+ await rate(e,'owner-claim:'+uid,5,900);
+ const claim=id();const digest=await hash(sessionToken(r)),expires=now()+900;
+ const result=await run(e,"INSERT INTO owner_bootstrap_claims(id,user_id,session_hash,expires_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM sessions WHERE token_hash=? AND user_id=? AND expires_at>unixepoch()) AND NOT EXISTS(SELECT 1 FROM users WHERE role='super_admin') ON CONFLICT(user_id) DO UPDATE SET id=excluded.id,session_hash=excluded.session_hash,created_at=unixepoch(),expires_at=excluded.expires_at",claim,uid,digest,expires,digest,uid);
+ if(!result.meta.changes)fail(409,'Claim cannot be created; sign in again');return json({reference:claim,expiresAt:expires},201)
+ }
+
+ if(path==='/api/config'&&method==='GET'){const d1=e.VIDEO_PROVIDER==='d1';return json({provider:e.VIDEO_PROVIDER==='stream'?'stream':d1?'d1':'r2',maxUploadMb:d1?200:Math.min(80,Number(e.MAX_UPLOAD_MB)||25),maxUploadBytes:d1?MAX_VIDEO_BYTES:Math.min(MAX_VIDEO_BYTES,Math.min(80,Number(e.MAX_UPLOAD_MB)||25)*1024*1024),legacyMaxUploadBytes:d1?D1_VIDEO_MAX:null,avatarUpload:true,posterUpload:true,appRelease:'1.2.3',uploadConcurrency:3,chunkUpload:d1,chunkBytes:SEGMENT_SIZE,storageRemainingBytes:d1?Math.max(0,MEDIA_BUDGET-await mediaUsage(e)):null,streamConfigured:streamConfigured(e),announcement:(await get(e,"SELECT value FROM settings WHERE key='announcement'"))?.value||''})}
  if(path==='/api/auth/register'&&method==='POST'){
  await rate(e,'signup:'+ip(r),8,3600);const b=await body(r),email=required(b.email,254).toLowerCase(),username=required(b.username,30).toLowerCase(),name=required(b.name,80),p=b.password;
  if(!/^\S+@\S+\.\S+$/.test(email)||!/^[a-z0-9_]{3,30}$/.test(username)||typeof p!=='string'||p.length<10||p.length>128)fail(400,'Use a valid email, username (3–30 letters/numbers/underscore) and password (10–128 characters)');
@@ -349,8 +359,35 @@ async function admin(r,e,u,parts,url){
  else if(['feature','unfeature'].includes(a))statement=db(e,'UPDATE videos SET featured=? WHERE id=?',a==='feature'?1:0,target);else fail(400,'Invalid action');
  await batch(e,[statement,audit(e,u,a,'video',target,reason),notify(e,v.creator_id,u.id,'moderation',target,a+': '+reason)]);return json({ok:true})
  }
- if(section==='users'&&method==='GET'){permit(u,...admins,'support');return json({items:await all(e,'SELECT id,email,username,name,role,status,verified,created_at FROM users ORDER BY created_at DESC LIMIT 51 OFFSET ?',offset)})}
+ if(section==='users'&&method==='GET'){
+ permit(u,...admins,'support');const q=safe(url.searchParams.get('q'),254),filter=safe(url.searchParams.get('status'),20);let sql='SELECT id,email,username,name,role,status,verified,created_at FROM users WHERE 1=1',args=[];
+ if(q){sql+=' AND (instr(lower(email),lower(?))>0 OR instr(lower(username),lower(?))>0 OR instr(lower(name),lower(?))>0)';args.push(q,q,q)}
+ if(['active','suspended','banned'].includes(filter)){sql+=' AND status=?';args.push(filter)}
+ return json({items:await all(e,sql+' ORDER BY created_at DESC,id DESC LIMIT 51 OFFSET ?',...args,offset)})
+ }
+
  if(section==='users'&&target&&method==='PATCH'){permit(u,...admins);const b=await body(r),person=await get(e,'SELECT * FROM users WHERE id=?',target);if(!person)fail(404,'User not found');if(target===u.id||person.role==='super_admin'||(u.role!=='super_admin'&&person.role!=='user'))fail(403,'Protected account');const reason=required(b.reason,1000),a=b.action;let statement;
+ if(a==='delete'){
+  permit(u,'super_admin');if(person.role!=='user'||person.status!=='banned')fail(409,'Only a banned ordinary user may be permanently deleted');
+  if(b.confirmUsername!==person.username)fail(400,'Type the exact username to confirm deletion');
+  await rate(e,'admin-delete-reauth:'+u.id,5,900);
+  if(typeof b.password!=='string'||b.password.length>128||!equal(u.password_hash,await password(b.password,u.password_hash.split(':')[0])))fail(403,'Invalid administrator password');
+  // D1 rows cascade transactionally; external media require an independently
+  // reviewed provider-specific erasure workflow, never partial deletion.
+  const external=await get(e,"SELECT 1 FROM videos WHERE creator_id=? AND provider_id IS NOT NULL AND (provider<>'r2' OR (provider_id NOT LIKE 'd1/%' AND provider_id NOT LIKE 'd1v2/%'))",target);
+  if(external)fail(409,'External media requires approved storage deletion workflow');
+  const guard="EXISTS(SELECT 1 FROM users WHERE id=? AND role='user' AND status='banned') AND NOT EXISTS(SELECT 1 FROM videos WHERE creator_id=? AND provider_id IS NOT NULL AND (provider<>'r2' OR (provider_id NOT LIKE 'd1/%' AND provider_id NOT LIKE 'd1v2/%'))) AND EXISTS(SELECT 1 FROM users a JOIN sessions s ON s.user_id=a.id WHERE a.id=? AND a.role='super_admin' AND a.status='active' AND s.token_hash=? AND s.expires_at>unixepoch())";
+  const authGuard=[target,target,u.id,await hash(sessionToken(r))];
+  const stmts=[
+   db(e,"UPDATE reports SET resolved_by=NULL WHERE resolved_by=? AND "+guard,target,...authGuard),
+   db(e,"DELETE FROM views WHERE viewer=? AND "+guard,target,...authGuard),
+   db(e,"INSERT INTO audit(id,actor_id,action,target_type,target_id,reason) SELECT ?,?,?,?,?,? WHERE "+guard,id(),u.id,'delete','user',target,reason,...authGuard),
+   db(e,"DELETE FROM users WHERE id=? AND "+guard,target,...authGuard)
+  ];
+  const result=await batch(e,stmts);if(!result.at(-1).meta.changes)fail(409,'Account or storage changed; re-check before deleting');
+  return json({ok:true,deleted:true})
+ }
+
  if(['active','suspended','banned'].includes(a))statement=db(e,'UPDATE users SET status=? WHERE id=?',a,target);
  else if(['verify','unverify'].includes(a))statement=db(e,'UPDATE users SET verified=? WHERE id=?',a==='verify'?1:0,target);
  else if(a==='role'){permit(u,'super_admin');if(!['user',...STAFF.filter(r=>r!=='super_admin')].includes(b.role))fail(400,'Invalid role');statement=db(e,'UPDATE users SET role=? WHERE id=?',b.role,target)}else fail(400,'Invalid action');
@@ -375,5 +412,5 @@ async function admin(r,e,u,parts,url){
 }
 export default {
  async fetch(r,e){try{const url=new URL(r.url);if(url.pathname.startsWith('/api/'))return await route(r,e);const response=await e.ASSETS.fetch(r);const h=new Headers(response.headers);h.set('X-Content-Type-Options','nosniff');h.set('Referrer-Policy','strict-origin-when-cross-origin');h.set('X-Frame-Options','DENY');h.set('Permissions-Policy','camera=(self), microphone=(self), geolocation=()');h.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src https://*.cloudflarestream.com; connect-src 'self' https://upload.videodelivery.net https://*.cloudflarestream.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");return new Response(response.body,{status:response.status,headers:h})}catch(err){if(!err.status)console.error(err);return json({error:err.status?err.message:'Unexpected server error'},err.status||500)}},
- async scheduled(event,e){await run(e,"DELETE FROM videos WHERE status='processing' AND id IN (SELECT video_id FROM media_uploads WHERE created_at<unixepoch()-86400)");await run(e,"DELETE FROM media_objects WHERE created_at<unixepoch()-3600 AND EXISTS(SELECT 1 FROM videos WHERE videos.id=media_objects.video_id AND status='processing')");await run(e,'DELETE FROM sessions WHERE expires_at<?',now());await run(e,'DELETE FROM rate_limits WHERE window<?',now()-2*DAY);if(streamConfigured(e)){for(const v of await all(e,"SELECT * FROM videos WHERE provider='stream' AND status='processing' ORDER BY created_at LIMIT 30")){try{await refreshStream(e,v)}catch(err){console.error('Stream sync',v.id,err.message)}}}}
+ async scheduled(event,e){await run(e,"DELETE FROM videos WHERE status='processing' AND id IN (SELECT video_id FROM media_uploads WHERE created_at<unixepoch()-86400)");await run(e,"DELETE FROM media_objects WHERE created_at<unixepoch()-3600 AND EXISTS(SELECT 1 FROM videos WHERE videos.id=media_objects.video_id AND status='processing')");await run(e,'DELETE FROM owner_bootstrap_claims WHERE expires_at<?',now());await run(e,'DELETE FROM sessions WHERE expires_at<?',now());await run(e,'DELETE FROM rate_limits WHERE window<?',now()-2*DAY);if(streamConfigured(e)){for(const v of await all(e,"SELECT * FROM videos WHERE provider='stream' AND status='processing' ORDER BY created_at LIMIT 30")){try{await refreshStream(e,v)}catch(err){console.error('Stream sync',v.id,err.message)}}}}
 };

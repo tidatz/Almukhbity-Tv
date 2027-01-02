@@ -24,7 +24,7 @@ flutter build apk --release --dart-define=API_BASE_URL=https://YOUR-VERIFIED-SER
 flutter build appbundle --release --dart-define=API_BASE_URL=https://YOUR-VERIFIED-SERVER
 ```
 
-Android application ID is `tv.almukhbity.app`. The optional server origin must be an actual HTTPS URL. If it is omitted, the app asks the user to enter the official URL on first launch. The server endpoint must be deployed; an APK without that URL is not yet connected to a live service. Do not enter untrusted server addresses or send credentials to anyone claiming to operate a different backend.
+Persistently signed production application ID is `tv.almukhbity.app`. New ephemeral test pilot version 1.2.3+9 uses `tv.almukhbity.pilot.v123`; it is separately installable, not an in-place update of v122. Server account/data stay on the same backend. The optional server origin must be an actual HTTPS URL. If it is omitted, the app asks the user to enter the official URL on first launch. The server endpoint must be deployed; an APK without that URL is not yet connected to a live service. Do not enter untrusted server addresses or send credentials to anyone claiming to operate a different backend.
 
 ## Production signing
 
@@ -47,3 +47,6 @@ Register, sign out and in, view video, change feed tab, follow, like, save, shar
 Fresh test builds use `tv.almukhbity.pilot.v111` to prevent conflict with the old pilot's ephemeral debug certificate. This is a separate Android app; existing server accounts and videos are not removed. A permanent production signing identity requires repository Actions secrets `ALMUKHBITY_ANDROID_KEYSTORE_B64`, `ALMUKHBITY_ANDROID_STORE_PASSWORD`, `ALMUKHBITY_ANDROID_KEY_ALIAS`, and `ALMUKHBITY_ANDROID_KEY_PASSWORD`. Never commit the keystore or passwords. Once supplied the production package is `tv.almukhbity.app`. Without those secrets, do not distribute this as an official release or depend on in-place upgrades between independently signed test builds. Every release now requires APK signature, 16 KB ZIP alignment, ABI inspection, and an actual Android 15 emulator install and launch before artifacts are published.
 
 V1.1.1 adds profile photo uploads (384px on the client; bounded 512 KiB validated images and 32 MiB shared avatar storage on D1), three concurrent upload segments, and the original Almukhbity TV brand assets.
+
+### Upgrade safety
+Prior v1.2.2+8 pilot package `tv.almukhbity.pilot.v122` was Android Debug test-signed on an ephemeral runner. A new debug signer cannot update it in place. Do not uninstall or clear its data to force installation. Version 1.2.3+9 uses a distinct pilot ID when no persistent owner-owned signing key is configured. Match package, signer fingerprint and higher versionCode before claiming any in-place update. Stable signing key material remains owner-controlled; no new secrets have been generated or replaced.

@@ -36,15 +36,7 @@ npm run db:local
 npm run dev
 ```
 
-Open the URL Wrangler prints. Register an account. To promote your own first account to super admin, run (replace the email with the exact email you registered, then sign out and in):
-
-```sh
-npx wrangler d1 execute DB --local --command "UPDATE users SET role='super_admin' WHERE email='owner@example.com' AND NOT EXISTS(SELECT 1 FROM users WHERE role='super_admin');"
-```
-
-The same command with `--remote` is for the **owner only**, after verifying your live database and registering your production account. Never expose a super-admin bootstrap route publicly or share passwords/API tokens.
-
-Open `/admin` once signed in. Ordinary users cannot promote themselves.
+Open the URL Wrangler prints. Register an account. For real owner access, use the authenticated `/owner-access` request and independently verified, one-time D1 promotion procedure in [DEPLOY.md](DEPLOY.md#7-first-owner-access-existing-account-no-credential-sharing). No public bootstrap or automatic role elevation based solely on an email address is available. Sign in again at `/admin` after the guarded grant.
 
 For a dependency-light development adapter (not production), use `node scripts/local-server.mjs`. It persists local SQLite and video files under `.wrangler/dev/`. This adapter is separate from Wrangler's local database. To promote your local adapter account, use that adapter's database only.
 
