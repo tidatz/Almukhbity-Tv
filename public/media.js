@@ -1,5 +1,49 @@
 // Device-local conversion. No media is sent to a third-party converter.
 export const MAX_VIDEO_BYTES=200_000_000;
+export const WEB_VIDEO_BITRATE=1_500_000;
+export function optimizedVideoBudget(seconds,remaining=MAX_VIDEO_BYTES){
+ return Math.max(0,Math.min(remaining,MAX_VIDEO_BYTES,Math.ceil(seconds*WEB_VIDEO_BITRATE/8*1.12+65536)));
+}
+// Passthrough only for already compact web-ready clips. MP4 needs its metadata
+// before media data, including fragmented MediaRecorder output.
+export function mp4FastStart(bytes){
+ const dv=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ for(let off=0;off+8<=bytes.length;){
+  let size=dv.getUint32(off),header=8;const kind=String.fromCharCode(...bytes.subarray(off+4,off+8));
+  if(size===1){if(off+16>bytes.length)return false;const big=dv.getBigUint64(off+8);if(big>BigInt(Number.MAX_SAFE_INTEGER))return false;size=Number(big);header=16;}
+  if(size===0||size<header)return false;
+  if(kind==='mdat')return false;
+  if(kind==='moov')return off+size<=bytes.length;
+  if(off+size>bytes.length)return false;off+=size;
+ }
+ return false;
+}
+async function canvasImage(canvas,maxBytes){
+ for(const mime of ['image/webp','image/jpeg']){
+  for(const quality of [.82,.68,.5,.36]){
+   const blob=await new Promise(resolve=>canvas.toBlob(resolve,mime,quality));
+   if(blob&&blob.type===mime&&blob.size>0&&blob.size<=maxBytes)return blob;
+  }
+ }
+ throw Error('Could not prepare compressed web image');
+}
+function imageCanvas(w,h,max){
+ const ratio=Math.min(1,max/Math.max(w,h)),canvas=document.createElement('canvas');
+ canvas.width=Math.max(1,Math.round(w*ratio));canvas.height=Math.max(1,Math.round(h*ratio));
+ return canvas;
+}
+export async function preparePhoto(file,{max=384,maxBytes=128*1024}={}){
+ if(!file||!file.size)throw Error('Choose a photo first');
+ const url=URL.createObjectURL(file),im=new Image();
+ try{im.src=url;await im.decode();const c=imageCanvas(im.naturalWidth,im.naturalHeight,max),ctx=c.getContext('2d',{alpha:false});ctx.drawImage(im,0,0,c.width,c.height);return await canvasImage(c,maxBytes)}
+ finally{URL.revokeObjectURL(url)}
+}
+export async function preparePoster(file,lang='sw'){
+ const {player,close}=playerFor(file);
+ try{await waitForFrame(player,lang);validateFrame({width:player.videoWidth,height:player.videoHeight,duration:player.duration},lang);
+ const c=imageCanvas(player.videoWidth,player.videoHeight,480);c.getContext('2d',{alpha:false}).drawImage(player,0,0,c.width,c.height);return await canvasImage(c,96*1024)}
+ finally{close()}
+}
 const message=(lang,sw,en)=>lang==='sw'?sw:en;
 const error=(lang,sw,en)=>Error(message(lang,sw,en));
 const sizeError=lang=>Object.assign(error(lang,'Video iliyobanwa bado ni kubwa kuliko kikomo.','The compressed video still exceeds the upload limit.'),{code:'VIDEO_SIZE'});
@@ -112,8 +156,12 @@ async function prepareAttempt(file,{remaining=MAX_VIDEO_BYTES,lang='sw',onProgre
   const dimensions={width:player.videoWidth,height:player.videoHeight,duration:player.duration};
   validateFrame(dimensions,lang);
   const type=await format(file);
-  if(!forceConversion&&type&&file.size<=budget)
-   return file.type===type?file:new File([file],file.name,{type,lastModified:file.lastModified});
+  const compactBudget=optimizedVideoBudget(dimensions.duration,budget);
+  const smallDimensions=Math.max(dimensions.width,dimensions.height)<=1280&&Math.min(dimensions.width,dimensions.height)<=720;
+  const fastStart=type!=='video/mp4'||mp4FastStart(new Uint8Array(await file.slice(0,2*1048576).arrayBuffer()));
+  if(!forceConversion&&type&&smallDimensions&&fastStart&&file.size<=compactBudget){
+   onProgress(1);return file.type===type?file:new File([file],file.name,{type,lastModified:file.lastModified});
+  }
   if(typeof MediaRecorder==='undefined')throw error(lang,'Browser hii haiwezi kubadili video. Tumia APK ya Android.','This browser cannot convert videos. Use the Android APK.');
   // Choose H.264/AAC first for cross-device playback; WebM is the supported fallback.
   const candidates=['video/mp4;codecs=avc1.42001e,mp4a.40.2','video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/webm;codecs=vp8,opus','video/webm','video/mp4'];
@@ -121,8 +169,8 @@ async function prepareAttempt(file,{remaining=MAX_VIDEO_BYTES,lang='sw',onProgre
   if(!mime)throw error(lang,'Hakuna encoder ya video inayopatikana.','No compatible video encoder is available.');
   const duration=dimensions.duration;
   const allowed=Math.floor(budget*8/duration*.78);
-  const sourceRate=Math.max(144000,Math.floor(file.size*8/duration*1.15));
-  const target=Math.floor(Math.min(2_200_000,allowed,sourceRate)*bitrateScale);
+  const sourceRate=Math.max(144000,Math.floor(file.size*8/duration*.72));
+  const target=Math.floor(Math.min(WEB_VIDEO_BITRATE,allowed,sourceRate)*bitrateScale);
   if(target<144000)throw error(lang,'Nafasi iliyobaki haitoshi kwa video hii.','Not enough remaining storage for this video.');
   // Canvas downscales to 720p/1280px, with an audio graph that captures audio without playing it through speakers.
   const canvas=document.createElement('canvas');
@@ -172,9 +220,9 @@ async function prepareAttempt(file,{remaining=MAX_VIDEO_BYTES,lang='sw',onProgre
   const ext=(recorder.mimeType||mime).startsWith('video/mp4')?'mp4':'webm';
   if(ext==='webm')blob=await repairWebmDuration(blob,duration);
   const result=new File([blob],file.name.replace(/\.[^.]+$/,'')+'.'+ext,{type:'video/'+ext});
-  if(result.size>budget)throw sizeError(lang);
+  if(result.size>compactBudget)throw sizeError(lang);
   const verified=await inspectVideo(result,lang);validateFrame(verified,lang);
-  if(await format(result)!==result.type)throw error(lang,'Format iliyotoka haiwezi kusambazwa kwa uhakika. Tumia APK ya Android.','Output format is not supported for reliable distribution. Use the Android APK.');
+  if((ext==='mp4'&&!mp4FastStart(new Uint8Array(await result.slice(0,2*1048576).arrayBuffer())))||await format(result)!==result.type)throw error(lang,'Format iliyotoka haiwezi kusambazwa kwa uhakika. Tumia APK ya Android.','Output format is not supported for reliable distribution. Use the Android APK.');
   if(Math.abs(verified.duration-duration)>Math.max(1.5,duration*.08))throw error(lang,'Video iliyobadilishwa haijakamilika.','The converted video is incomplete.');
   onProgress(1);return result;
  }finally{

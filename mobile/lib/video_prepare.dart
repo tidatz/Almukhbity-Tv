@@ -9,6 +9,20 @@ import 'package:image_picker/image_picker.dart';
 import 'package:video_player/video_player.dart';
 
 const int maximumVideoBytes = 200000000;
+const int webVideoBitrate = 1500000;
+
+// The encoder takes whole megabytes. Keep a 1 MiB floor for very short clips,
+// but use duration to constrain long uploads rather than the whole disk budget.
+int optimizedVideoBudget(Duration duration, int budget) => math.min(
+  budget,
+  math.max(1048576, (duration.inMilliseconds / 1000 * webVideoBitrate / 8 * 1.12 + 65536).ceil()),
+);
+class VideoProbe {
+  const VideoProbe(this.duration, this.width, this.height);
+  final Duration duration;
+  final double width, height;
+  bool get compact => math.max(width,height) <= 1280 && math.min(width,height) <= 720;
+}
 
 // Use the server's per-file cap as well as the remaining shared allocation.
 int videoUploadBudget(Map<String, dynamic> config) {
@@ -45,7 +59,7 @@ class PreparedVideo {
 
 typedef Translate = String Function(String sw, String en);
 
-Future<Duration?> _playable(XFile file) async {
+Future<VideoProbe?> _playable(XFile file) async {
   final checker = VideoPlayerController.file(File(file.path));
   try {
     await checker.initialize().timeout(const Duration(seconds: 20));
@@ -54,7 +68,7 @@ Future<Duration?> _playable(XFile file) async {
         v.size.height <= 0 ||
         v.duration.inMilliseconds <= 0)
       return null;
-    return v.duration;
+    return VideoProbe(v.duration,v.size.width,v.size.height);
   } catch (_) {
     return null;
   } finally {
@@ -92,7 +106,24 @@ Future<String?> _format(XFile file, int size) async {
   return 'mp4';
 }
 
-Future<PreparedVideo> prepareUploadVideo(
+Future<bool> _fastStart(XFile file,int size) async {
+  final collector=BytesBuilder(copy:false);
+  await for(final part in file.openRead(0,math.min(size,2*1048576))){collector.add(part);}
+  final bytes=collector.takeBytes(), data=ByteData.sublistView(bytes);
+  for(var offset=0;offset+8<=bytes.length;){
+    var boxSize=data.getUint32(offset),header=8;
+    final kind=String.fromCharCodes(bytes.sublist(offset+4,offset+8));
+    if(boxSize==1){if(offset+16>bytes.length)return false;boxSize=data.getUint64(offset+8);header=16;}
+    if(boxSize<header)return false;
+    if(kind=='mdat')return false;
+    if(kind=='moov')return offset+boxSize<=bytes.length;
+    if(offset+boxSize>bytes.length)return false;
+    offset+=boxSize;
+  }
+  return false;
+}
+
+
   XFile original,
   int requestedBudget,
   Translate t,
@@ -107,12 +138,14 @@ Future<PreparedVideo> prepareUploadVideo(
   if (budget <= 0)
     throw Exception(t('Hifadhi ya video imejaa.', 'Video storage is full.'));
   onStage?.call(t('Inahakiki video…', 'Checking video…'));
-  final sourceDuration = await _playable(original);
+  final source = await _playable(original);
+  final sourceDuration = source?.duration;
+  final compactBudget=sourceDuration==null?budget:optimizedVideoBudget(sourceDuration,budget);
   final format = await _format(original, size);
   if (!forceConversion &&
       format != null &&
-      size <= budget &&
-      sourceDuration != null) {
+      size <= compactBudget &&
+      source != null && source.compact && (format!='mp4'||await _fastStart(original,size))) {
     return PreparedVideo(original, size, false);
   }
   if (budget < 1048576)
@@ -130,14 +163,14 @@ Future<PreparedVideo> prepareUploadVideo(
     try {
       onStage?.call(t('Inabadilisha video…', 'Converting video…'));
       progress(0);
-      final target = math.max(1, (budget * fraction / 1048576).floor());
+      final target = math.max(1, (compactBudget * fraction / 1048576).floor());
       final result = await FlutterCompress.instance.compress(
         original.path,
         VideoCompressConfig(
           targetSizeMB: target,
           codec: VideoCodec.h264,
-          maxWidth: fraction == 0.80 ? 1280 : 720,
-          maxHeight: fraction == 0.80 ? 1280 : 720,
+          maxWidth: fraction == 0.80 && (source?.width ?? 0) >= (source?.height ?? 0) ? 1280 : 720,
+          maxHeight: fraction == 0.80 && (source?.height ?? 0) >= (source?.width ?? 0) ? 1280 : 720,
           container: VideoContainer.mp4,
           keepOriginalIfLarger: false,
         ),
@@ -146,7 +179,7 @@ Future<PreparedVideo> prepareUploadVideo(
       output = result.outputPath;
       final file = XFile(output);
       final bytes = await file.length();
-      if (bytes <= 0 || bytes > budget) {
+      if (bytes <= 0 || bytes > compactBudget) {
         lastError = Exception(
           t(
             'Video bado ni kubwa kuliko kikomo.',
@@ -157,7 +190,7 @@ Future<PreparedVideo> prepareUploadVideo(
       }
       onStage?.call(t('Inahakiki video…', 'Checking video…'));
       final encodedDuration = await _playable(file);
-      if (encodedDuration == null || await _format(file, bytes) != 'mp4') {
+      if (encodedDuration == null || !encodedDuration.compact || await _format(file, bytes) != 'mp4') {
         lastError = Exception(
           t(
             'Video iliyobadilishwa haina picha halali ya MP4.',
@@ -167,7 +200,7 @@ Future<PreparedVideo> prepareUploadVideo(
         continue;
       }
       if (sourceDuration != null &&
-          (sourceDuration - encodedDuration).inMilliseconds.abs() >
+          (sourceDuration - encodedDuration.duration).inMilliseconds.abs() >
               math.max(1500, sourceDuration.inMilliseconds * .08)) {
         lastError = Exception(
           t(
