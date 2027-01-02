@@ -17,7 +17,7 @@ npm run deploy
 
 Only if the owner approves R2 billing in future: activate R2, create a private bucket, add an R2 binding named MEDIA to wrangler.jsonc, and set VIDEO_PROVIDER to r2 (or configure Stream). Existing D1 preview objects retain their storage key and remain playable.
 
-The deploy command prints the actual Workers HTTPS address. Use that URL and register the owner account. The owner can grant the first super-admin role with the guarded SQL command in README, then assign other staff from the dashboard.
+The deploy command prints the actual Workers HTTPS address. Use that URL and register the owner account. The owner must sign in at /owner-access and generate a one-time reference. The infrastructure operator independently verifies account and session ownership before the guarded promotion below; email match alone is insufficient. No public route grants this role.
 
 Set a random anonymous-view hashing secret:
 
@@ -47,7 +47,7 @@ In Cloudflare Workers settings, attach a domain you own. Confirm HTTPS. Add `/ad
 
 ## 4. Manual GitHub Actions deployment
 
-Configure repository Actions secret `CLOUDFLARE_API_TOKEN`, restricted to the target account's Worker deployment, D1 and required resources. Set `CLOUDFLARE_ACCOUNT_ID` as a repository variable or secret. Run the workflow named **Deploy to Cloudflare** manually after securely configuring the token and account ID. It provisions or reuses the named D1 database and an R2 bucket only when explicitly configured, injects the real database UUID into the ephemeral build configuration, tests, applies migrations and deploys. It does not publish credentials or make an R2 bucket public. The token must permit Workers Scripts and D1 management in the intended account. R2 permissions and prior activation are needed only if R2 is explicitly configured. This workflow does not enable any paid subscription. The workflow is never triggered automatically on pushes to avoid unintended production publication.
+Configure repository Actions secret `CLOUDFLARE_API_TOKEN`, restricted to the target account's Worker deployment, D1 and required resources. Set `CLOUDFLARE_ACCOUNT_ID` as a repository variable or secret. Run the workflow named **Deploy to Cloudflare** manually after securely configuring the token and account ID. It provisions or reuses the named D1 database and an R2 bucket only when explicitly configured, injects the real database UUID into the ephemeral build configuration, tests, applies migrations and deploys. It does not publish credentials or make an R2 bucket public. The token must permit Workers Scripts and D1 management in the intended account. R2 permissions and prior activation are needed only if R2 is explicitly configured. This workflow does not enable any paid subscription. This workflow triggers on relevant main-branch pushes; never merge a deployment-bearing commit without release approval.
 
 ## 5. Production verification
 
@@ -61,3 +61,26 @@ Configure repository Actions secret `CLOUDFLARE_API_TOKEN`, restricted to the ta
 ## 6. Native Android APK
 
 After the Worker is successfully deployed, set the repository variable `ALMUKHBITY_API_BASE_URL` to the confirmed HTTPS origin or enter the URL when the app first opens. Run the native build workflow. See [MOBILE.md](MOBILE.md).
+
+## 7. First-owner access (existing account; no credential sharing)
+1. Open the actual HTTPS app at `/owner-access`; owner signs in privately using their existing account password (not in chat). Confirm ownership of the account independently; email registration alone is unverified and does not establish identity.
+2. Request owner verification in that signed-in browser. The displayed random reference is not an authentication credential and cannot grant any role. It expires in 15 minutes, is superseded by a newer request for that user, and is invalid if the exact session logs out or expires.
+3. Only after independent owner confirmation, authorized Cloudflare database operator executes the following guarded query in the **existing ALMUKHBITY D1** console with the verified owner email and exact request reference, using safely bound parameters in a trusted SQL client or exact verified values in the console. No public API accepts this grant. Never elevate based solely on an email string or a reference provided by an unknown account.
+
+```sql
+UPDATE users SET role='super_admin'
+WHERE email=? AND role='user' AND status='active'
+AND NOT EXISTS(SELECT 1 FROM users WHERE role='super_admin')
+AND EXISTS(
+ SELECT 1 FROM owner_bootstrap_claims c
+ JOIN sessions s ON s.token_hash=c.session_hash AND s.user_id=c.user_id
+ WHERE c.user_id=users.id AND c.id=?
+ AND c.expires_at>unixepoch() AND s.expires_at>unixepoch()
+);
+```
+
+Exactly one change is required. The database trigger writes the owner bootstrap audit, consumes pending claims, and revokes previous sessions. The owner signs in again at `/admin`, then verifies role and the dashboard. If there are zero changes, stop and re-verify; never loosen the condition. Do not expose passwords, session hashes, tokens or signing secrets.
+
+Admin deletion is separate from moderation: only super-admin, a previously banned ordinary user, exact username confirmation, reason, current administrator password reauthentication and active session. D1 personal rows and media cascade transactionally, external media fail closed; audit records of moderation remain. Never delete an actual user as a system test. Hide/remove/restore videos are audited moderation states with appeals, not irreversible media erasure. Do not restore D1 Time Travel merely to roll back app code; doing so would overwrite newer user writes.
+
+Before applying migration 0006 or 0007 remotely, capture exact D1 Time Travel bookmark and Worker version; migrations are additive and code rollback can retain tables. If migration fails, do not deploy; inspect migration state. Normal rollback is the previous Worker source/version, preserving database data. database restore requires separate owner approval because it discards newer writes.

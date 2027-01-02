@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
@@ -176,8 +178,13 @@ class Api extends ChangeNotifier {
   }
 
   Future<void> setAvatar(XFile photo) async {
-    final size = await photo.length();
-    if (size <= 0 || size > 512 * 1024)
+    Uint8List? preparedImage;
+    if(Platform.isAndroid){
+      preparedImage=await const MethodChannel('tv.almukhbity/covers').invokeMethod<Uint8List>('localImage',{'path':photo.path}).timeout(const Duration(seconds:15));
+      if(preparedImage==null || preparedImage.isEmpty)throw Exception(t('Picha haikuweza kubadilishwa.','Could not convert photo.'));
+    }
+    final size = preparedImage?.length ?? await photo.length();
+    if (size <= 0 || size > 128 * 1024)
       throw Exception(
         t(
           'Picha ni kubwa sana. Chagua picha nyingine.',
@@ -187,8 +194,8 @@ class Api extends ChangeNotifier {
     final req = http.Request('PUT', uri('/api/me/avatar'))
       ..followRedirects = false;
     req.headers.addAll(headers);
-    req.headers['Content-Type'] = 'application/octet-stream';
-    req.bodyBytes = await photo.readAsBytes();
+    req.headers['Content-Type'] = preparedImage!=null?'image/webp':'application/octet-stream';
+    req.bodyBytes = preparedImage??await photo.readAsBytes();
     final client = http.Client();
     try {
       final response = await http.Response.fromStream(
@@ -208,6 +215,31 @@ class Api extends ChangeNotifier {
     final data = await request('/me/avatar', method: 'DELETE');
     user = Map<String, dynamic>.from(data['user']);
     notifyListeners();
+  }
+
+  Future<Uint8List?> poster(String videoId) async {
+    final req=http.Request('GET',uri('/api/posters/${Uri.encodeComponent(videoId)}'))..followRedirects=false;
+    req.headers.addAll(headers);
+    final client=http.Client();
+    try {
+      final response=await http.Response.fromStream(await client.send(req).timeout(const Duration(seconds:10))).timeout(const Duration(seconds:10));
+      if(response.statusCode!=200 || !['image/webp','image/jpeg'].contains(response.headers['content-type']) || response.bodyBytes.length>96*1024)return null;
+      return response.bodyBytes;
+    } catch (_) { return null; }
+    finally {client.close();}
+  }
+
+  Future<void> _uploadPoster(String videoId,XFile file) async {
+    if(!Platform.isAndroid)return;
+    try {
+      final image=await const MethodChannel('tv.almukhbity/covers').invokeMethod<Uint8List>('localPoster',{'path':file.path}).timeout(const Duration(seconds:15));
+      if(image==null || image.isEmpty || image.length>96*1024)return;
+      final req=http.Request('PUT',uri('/api/videos/${Uri.encodeComponent(videoId)}/poster'))..followRedirects=false;
+      req.headers.addAll(headers);req.headers['Content-Type']='image/webp';req.bodyBytes=image;
+      final client=http.Client();
+      try {await http.Response.fromStream(await client.send(req).timeout(const Duration(seconds:10))).timeout(const Duration(seconds:10));}
+      finally {client.close();}
+    } catch (_) { /* optional poster does not discard a valid upload */ }
   }
 
   Future<Data> upload(
@@ -240,6 +272,7 @@ class Api extends ChangeNotifier {
         method: 'POST',
         body: {...metadata, if (chunked) 'size': size},
       );
+      if(config['posterUpload']==true)await _uploadPoster(intent['id'].toString(),file);
       final stream = intent['provider'] == 'stream';
       final uploadUri = uri(intent['uploadUrl'] as String);
       if (stream &&

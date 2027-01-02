@@ -15,12 +15,12 @@ for(let page=1;page<=100;page++){
  database=(d.result||[]).find(x=>x.name===name);
  if(database||!d.result?.length||page>=(d.result_info?.total_pages||page))break;
 }
-if(!database){database=(await cf('/d1/database',{method:'POST',body:{name}})).result;console.log('Created D1 database:',name);}
-else console.log('Reusing D1 database:',name);
+if(!database)throw Error('The authorized existing D1 database was not found; refusing to create or substitute another.');
+console.log('Reusing D1 database:',name);
 const uuid=database.uuid;
-if(!/^[a-f0-9-]{36}$/i.test(uuid||''))throw Error('Invalid D1 database UUID.');
-if(bucket){try{await cf('/r2/buckets/'+encodeURIComponent(bucket));console.log('Reusing R2 bucket:',bucket);}
-catch(e){if(e.status!==404)throw e;await cf('/r2/buckets',{method:'POST',body:{name:bucket}});console.log('Created R2 bucket:',bucket);}}else console.log('D1 preview mode: R2 is not provisioned.');
+if(!/^[a-f0-9-]{36}$/i.test(uuid||'')||uuid!==cfg.d1_databases[0].database_id)throw Error('D1 identity does not match the authorized production database; refusing deployment.');
+if(bucket||cfg.vars?.VIDEO_PROVIDER!=='d1')throw Error('Only the authorized D1 pilot provider can be deployed; R2/Stream activation is out of scope.');
+console.log('D1 preview mode: R2 is not provisioned.');
 cfg.d1_databases[0].database_id=uuid;
 // This generated configuration remains in the Actions runner, never committed.
 await fs.writeFile('wrangler.jsonc',JSON.stringify(cfg,null,2)+'\n');

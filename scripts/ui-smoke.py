@@ -1,6 +1,6 @@
 from playwright.sync_api import sync_playwright, expect
 from pathlib import Path
-import time
+import time, os
 def wait_video(locator,predicate,seconds=10):
  deadline=time.monotonic()+seconds
  while time.monotonic()<deadline:
@@ -8,7 +8,7 @@ def wait_video(locator,predicate,seconds=10):
   time.sleep(.15)
  raise AssertionError("Video never reached required state")
 with sync_playwright() as p:
- browser=p.chromium.launch(headless=True,args=['--no-sandbox'])
+ browser=p.chromium.launch(headless=True,args=['--no-sandbox'],**({'executable_path':os.environ['CHROMIUM_PATH']} if os.environ.get('CHROMIUM_PATH') else {}))
  page=browser.new_page(viewport={'width':390,'height':844},device_scale_factor=1,is_mobile=True,has_touch=True)
  errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  page.goto('http://localhost:8789/');page.locator('.feed-item').first.wait_for();page.locator('.feed-item').first.locator('video').wait_for()
@@ -66,6 +66,20 @@ with sync_playwright() as p:
  expect(page.locator('.upload-preview')).to_be_visible()
  page.locator('[data-act=discard-draft]').click();expect(page.locator('.publish-now')).to_be_disabled()
  print('Audio-only source rejected before publishing; selection and recovery preserved')
+ if Path('.tmp/UI-high.mp4').exists():
+  before=page.request.get('http://localhost:8789/api/config').json()['storageRemainingBytes']
+  page.locator('#video-file').set_input_files(str(Path('.tmp/UI-high.mp4').resolve()))
+  page.locator('.publish-now').click();page.locator('.feed-item').first.wait_for(timeout=60000)
+  records=page.request.get('http://localhost:8789/api/feed?mode=mine').json()['items']
+  newest=records[0]['id']
+  head=page.request.head('http://localhost:8789/api/media/'+newest)
+  after=page.request.get('http://localhost:8789/api/config').json()['storageRemainingBytes']
+  stored=int(head.headers['content-length'])
+  assert head.ok and stored==before-after and stored<Path('.tmp/UI-high.mp4').stat().st_size*.5,(stored,before,after)
+  cover=page.request.get('http://localhost:8789/api/posters/'+newest)
+  assert cover.ok and cover.headers['content-type']=='image/webp' and 0<len(cover.body())<=96*1024
+  print('Actual D1 reservation and stored media HEAD bytes:',stored,'from source:',Path('.tmp/UI-high.mp4').stat().st_size,'poster:',len(cover.body()),flush=True)
+
  assert not errors,errors
  # desktop feed check
  page.set_viewport_size({'width':1440,'height':900});page.goto('http://localhost:8789/');page.locator('.feed-item').first.wait_for();page.locator('.feed-item video').first.wait_for();page.screenshot(path='.tmp/v110-desktop.png');print('desktop rendered')

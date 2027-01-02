@@ -869,7 +869,8 @@ class _VideoPanelState extends State<VideoPanel>
   bool mute = false, busy = false, viewed = false, heartBurst = false;
   String error = '';
   int gen = 0;
-  int lastReport = 0;
+  int lastReport = 0, watchedMs=0, lastWatchMs=0, lastPositionMs=0;
+  final watchClock=Stopwatch()..start();
   Data get v => widget.video;
   @override
   void initState() {
@@ -942,7 +943,12 @@ class _VideoPanelState extends State<VideoPanel>
   void watch() {
     final p = player;
     if (p == null || !p.value.isInitialized) return;
-    final sec = p.value.position.inSeconds;
+    final tick=watchClock.elapsedMilliseconds, position=p.value.position.inMilliseconds;
+    if(!widget.active || !p.value.isPlaying || p.value.isBuffering){lastWatchMs=0;return;}
+    final interval=tick-lastWatchMs, delta=position-lastPositionMs;
+    if(lastWatchMs>0 && interval<=1500 && delta>=0 && delta<=interval*2+500)watchedMs+=interval;
+    lastWatchMs=tick;lastPositionMs=position;
+    final sec=(watchedMs~/1000).clamp(0,7200).toInt();
     if (sec >= 3 && (lastReport == 0 || sec - lastReport >= 15)) {
       lastReport = sec;
       viewed = true;
@@ -957,7 +963,7 @@ class _VideoPanelState extends State<VideoPanel>
   }
 
   void stop() {
-    gen++;
+    gen++;lastWatchMs=0;
     final p = player;
     player = null;
     if (p != null) {
@@ -1677,6 +1683,17 @@ class _SearchState extends State<SearchPage> {
           ],
         ),
         const SizedBox(height: 14),
+        Card(
+          color: panel,
+          child: ListTile(
+            leading: const Icon(Icons.calendar_month_rounded,color:gold),
+            title: Text(txt('Ratiba ya TV','Programme guide')),
+            subtitle: Text(txt('Vipindi vilivyopangwa','Curated published episodes')),
+            trailing: const Icon(Icons.chevron_right),
+            onTap:()=>Navigator.push(c,MaterialPageRoute(builder:(_)=>const ProgrammePage())),
+          ),
+        ),
+        const SizedBox(height: 14),
         TextField(
           controller: search,
           onSubmitted: (_) => load(),
@@ -1734,6 +1751,47 @@ class _SearchState extends State<SearchPage> {
   );
 }
 
+class ProgrammePage extends StatefulWidget {
+  const ProgrammePage({super.key});
+  @override State<ProgrammePage> createState()=>_ProgrammePageState();
+}
+class _ProgrammePageState extends State<ProgrammePage> {
+  List<Data> items=[];bool loading=true;String error='';
+  @override void initState(){super.initState();load();}
+  Future<void> load()async{
+    if(mounted)setState((){loading=true;error='';});
+    try{final r=await api.request('/programmes');if(mounted)setState(()=>items=rows(r['items']));}
+    catch(e){if(mounted)setState(()=>error=str(e));}
+    finally{if(mounted)setState(()=>loading=false);}
+  }
+  String localDate(dynamic value){
+    final sec=int.tryParse(str(value))??0;return DateTime.fromMillisecondsSinceEpoch(sec*1000,isUtc:true).toLocal().toString().substring(0,16);
+  }
+  @override Widget build(BuildContext c)=>Scaffold(
+    appBar:AppBar(title:Text(txt('Ratiba ya TV','Programme guide'))),
+    body:RefreshIndicator(onRefresh:load,child:ListView(
+      physics:const AlwaysScrollableScrollPhysics(),padding:const EdgeInsets.all(16),children:[
+        Text(txt('Vipindi vilivyochapishwa, kwa saa ya kifaa chako. Si matangazo ya moja kwa moja.','Published episodes in your device time. Not a live broadcast.'),style:const TextStyle(color:muted)),
+        const SizedBox(height:12),
+        if(loading)const LinearProgressIndicator(),
+        if(error.isNotEmpty)Text(error),
+        if(!loading&&error.isEmpty&&items.isEmpty)Text(txt('Hakuna vipindi vilivyopangwa.','No programmes scheduled.')),
+        for(final item in items)Card(child:ListTile(
+          leading:const Icon(Icons.play_circle_outline,color:gold),
+          title:Text(str(item['title'])),
+          subtitle:Text('${localDate(item['starts_at'])} · @${item['username']}'),
+          trailing:const Icon(Icons.chevron_right),
+          onTap:()=>protect(c,()async{
+            final result=await api.request('/videos/${Uri.encodeComponent(str(item['video_id']))}');
+            final video=Map<String,dynamic>.from(result['video'] as Map);
+            if(c.mounted)await Navigator.push(c,MaterialPageRoute(builder:(_)=>Scaffold(appBar:AppBar(title:Text(str(video['title']))),body:VideoPanel(video:video,active:true))));
+          }),
+        )),
+      ],
+    )),
+  );
+}
+
 Widget videoTile(BuildContext c, Data v) => Card(
   color: panel,
   child: ListTile(
@@ -1755,44 +1813,25 @@ Widget videoTile(BuildContext c, Data v) => Card(
   ),
 );
 
-final _coverCache = <String, Future<Uint8List?>>{};
-Future<void> _coverQueue = Future.value();
 Future<Uint8List?> clipCover(Data video) {
-  final id = str(video['id']);
-  if (video['provider'] != 'r2' ||
-      video['status'] != 'published' ||
-      id.isEmpty ||
-      api.base.isEmpty)
-    return Future.value(null);
-  final key = '${api.base}/$id';
-  if (_coverCache.length >= 72 && !_coverCache.containsKey(key))
-    _coverCache.remove(_coverCache.keys.first);
-  return _coverCache.putIfAbsent(key, () {
-    final task = _coverQueue.then((_) async {
-      try {
-        if (!Platform.isAndroid) return null;
-        return await const MethodChannel('tv.almukhbity/covers')
-            .invokeMethod<Uint8List>('frame', {
-              'url': api
-                  .uri('/api/media/' + Uri.encodeComponent(id))
-                  .toString(),
-            })
-            .timeout(const Duration(seconds: 12));
-      } catch (_) {
-        return null;
-      }
-    });
-    _coverQueue = task.then<void>((_) {});
-    return task;
-  });
+  final videoId=str(video['id']);
+  if(video['status']!='published' || !yes(video['has_poster']) || videoId.isEmpty || api.base.isEmpty) return Future.value(null);
+  return api.poster(videoId);
 }
 
-class ClipCover extends StatelessWidget {
+class ClipCover extends StatefulWidget {
   final Data video;
   const ClipCover({required this.video, super.key});
   @override
+  State<ClipCover> createState()=>_ClipCoverState();
+}
+class _ClipCoverState extends State<ClipCover> {
+  late Future<Uint8List?> image;
+  @override void initState(){super.initState();image=clipCover(widget.video);}
+  @override void didUpdateWidget(covariant ClipCover old){super.didUpdateWidget(old);if(old.video['id']!=widget.video['id'] || old.video['has_poster']!=widget.video['has_poster'])image=clipCover(widget.video);}
+  @override
   Widget build(BuildContext context) => FutureBuilder<Uint8List?>(
-    future: clipCover(video),
+    future:image,
     builder: (c, s) => s.data == null
         ? const SizedBox.expand()
         : Image.memory(s.data!, fit: BoxFit.cover, gaplessPlayback: true),
