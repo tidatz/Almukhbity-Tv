@@ -124,6 +124,7 @@ Future<bool> _fastStart(XFile file,int size) async {
 }
 
 
+Future<PreparedVideo> prepareUploadVideo(
   XFile original,
   int requestedBudget,
   Translate t,
